@@ -1,0 +1,11 @@
+__pycache__/
+.env
+run_results.json
+HANDOFF.md
+.git-old/
+friends_results.json
+skipped.flag
+blocked.flag
+pc-check.log
+pc-check.lock
+pc-check-state.json
