@@ -39,7 +39,7 @@ LEFTOVERS = ["run_results.json", "friends_results.json", "skipped.flag", "blocke
 
 LOCK_STALE = timedelta(minutes=70)     # a lock this old is from a crashed start
 CHECK_TIMEOUT = 45 * 60                # seconds
-MAX_FULL_PER_DAY = 30                  # hourly is 24; blocked retries and "Check now" get some room
+MAX_FULL_PER_DAY = 40                  # hourly is 24; blocked retries and "Check now" get some room
 
 
 def now():
