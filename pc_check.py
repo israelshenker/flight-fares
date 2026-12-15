@@ -23,6 +23,7 @@ did), so code changes are made elsewhere and pushed, never edited here.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -54,6 +55,22 @@ def log(msg):
     lines = LOG.read_text(encoding="utf-8").splitlines()
     if len(lines) > 3000:
         LOG.write_text("\n".join(lines[-2000:]) + "\n", encoding="utf-8")
+    copy_log_to_dropbox()
+
+
+def copy_log_to_dropbox():
+    """Put a copy of the log in this PC's Dropbox ("Flight tracker log" folder), if it has one,
+    so it can be read from anywhere. Never stops a check."""
+    try:
+        info = Path(os.environ.get("LOCALAPPDATA", "")) / "Dropbox" / "info.json"
+        box = json.loads(info.read_text(encoding="utf-8"))
+        root = next(v["path"] for v in box.values() if isinstance(v, dict) and v.get("path"))
+        folder = Path(root) / "Flight tracker log"
+        folder.mkdir(exist_ok=True)
+        name = os.environ.get("COMPUTERNAME", "pc")
+        shutil.copyfile(LOG, folder / f"pc-check ({name}).log")
+    except Exception:
+        pass
 
 
 def run(*args, check=True, timeout=300):
@@ -73,6 +90,7 @@ def py(*args, timeout=CHECK_TIMEOUT):
     with LOG.open("a", encoding="utf-8") as f:
         r = subprocess.run([sys.executable, *args], cwd=HERE, stdout=f, stderr=subprocess.STDOUT,
                            timeout=timeout)
+    copy_log_to_dropbox()
     return r.returncode
 
 
