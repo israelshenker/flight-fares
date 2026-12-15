@@ -1644,13 +1644,23 @@ function newWatches(includeTracked = false) {
   for (const o of fl) for (const d of ny) pairs.push([o, d]);
   if (dir === "BOTH") for (const o of ny) for (const d of fl) pairs.push([o, d]);
   const deps = days($("depFrom").value, $("depTo").value);
-  const rets = rt ? days($("retFrom").value, $("retTo").value) : [""];
+  const rets = rt ? days($("retFrom").value, $("retTo").value) : [];
   const today = todayEastern(), have = new Set(tracked().map(wKey)), seen = new Set(), out = [];
-  for (const [o, d] of pairs) for (const dep of deps) for (const ret of rets) {
-    const w = {origin: o, dest: d, depart: dep, return: ret, ...chosenOptions()};
+  // A round trip is added as its two directions' one-way legs (user: round trips shouldn't be
+  // grouped; add them as legs the same way individual legs are). The time window is for the
+  // outbound flights; the return legs keep the bags and passengers, like tracker.py's back_opts.
+  const opts = chosenOptions(), backOpts = {...opts};
+  delete backOpts.time_from; delete backOpts.time_to;
+  const legs = [];
+  for (const [o, d] of pairs) {
+    for (const dep of deps) legs.push([o, d, dep, opts]);
+    if (rt) for (const ret of rets) if (deps.length && ret >= deps[0]) legs.push([d, o, ret, backOpts]);
+  }
+  for (const [o, d, dep, legOpts] of legs) {
+    const w = {origin: o, dest: d, depart: dep, return: "", ...legOpts};
     if (+$("optBelow").value > 0) w.alert_below = Math.round(+$("optBelow").value);
     if (w.alert_below && $("optBook").checked) w.book = true;  // "BUY" push with a Book button when it crosses
-    if (o !== d && dep >= today && (!ret || ret >= dep) && (includeTracked || !have.has(wKey(w))) && !seen.has(wKey(w))) { out.push(w); seen.add(wKey(w)); }
+    if (o !== d && dep >= today && (includeTracked || !have.has(wKey(w))) && !seen.has(wKey(w))) { out.push(w); seen.add(wKey(w)); }
   }
   return out;
 }
