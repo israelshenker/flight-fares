@@ -1222,7 +1222,12 @@ function render() {
   if (state.last_run?.blocked) warns.push(`Google blocked most searches on the last check, so fares shown are from the last good check. Trying again in about 15 minutes.`);
   const extra = state.last_run?.extra_errors || 0;  // refused 1-stop / skiplagged lookups: a quiet note, not a failure
   $("warnings").innerHTML = warns.map(w => `<div class="warn">${w}</div>`).join("")
-    + (extra ? `<div class="small muted" style="margin:6px 0">Google blocked ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again next hour. Nonstop fares aren't affected.</div>` : "");
+    + (extra ? `<div class="small muted" style="margin:6px 0">Google blocked ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again next hour. Nonstop fares aren't affected.</div>` : "")
+    + (() => {  // round trips added before they were added as legs: offer to split them
+      const rts = all.filter(w => w.return);
+      return rts.length ? `<div class="warn">${rts.length} round trip${rts.length > 1 ? "s are" : " is"} tracked as round trips, so ${rts.length > 1 ? "their" : "its"} legs can't be matched up separately. <button class="link" id="btnSplitRT">Split into one-way legs</button> <span class="msg" id="splitMsg"></span></div>` : "";
+    })();
+  if ($("btnSplitRT")) $("btnSplitRT").onclick = splitRoundTrips;
 
   renderViewSwitch();
   if (!all.length) {
@@ -1663,6 +1668,32 @@ function newWatches(includeTracked = false) {
     if (o !== d && dep >= today && (includeTracked || !have.has(wKey(w))) && !seen.has(wKey(w))) { out.push(w); seen.add(wKey(w)); }
   }
   return out;
+}
+// Replace every round trip with its two one-way legs (same bags and passengers; the time window
+// stays on the outbound leg; trips carry over). A round-trip price alert is for the whole trip,
+// so it isn't copied to the legs. The round trips' history goes to Archived like any removed route.
+function splitRoundTrips() {
+  if (!needToken(splitRoundTrips)) return;
+  save(async () => {
+    await updateConfig(c => {
+      const byKey = new Map(c.watches.filter(w => !w.return).map(w => [wKey(w), w]));
+      const add = (leg, trips) => {
+        const k = wKey(leg), have = byKey.get(k);
+        if (have) { if (trips?.length) have.trips = [...new Set([...(have.trips || []), ...trips])]; return; }
+        if (trips?.length) leg.trips = [...trips];
+        byKey.set(k, leg);
+      };
+      for (const w of c.watches.filter(w => w.return)) {
+        const bags = {};
+        for (const f of ["carry_on", "checked", "adults"]) if (w[f]) bags[f] = w[f];
+        const out = {origin: w.origin, dest: w.dest, depart: w.depart, return: "", ...bags};
+        if (w.time_from != null) { out.time_from = w.time_from; out.time_to = w.time_to; }
+        add(out, w.trips);
+        add({origin: w.dest, dest: w.origin, depart: w.return, return: "", ...bags}, w.trips);
+      }
+      c.watches = [...byKey.values()];
+    }, "Split round trips into one-way legs from web page");
+  }, $("splitMsg"));
 }
 function updateAddCount() {
   $("retRow").hidden = checkedVals("trip")[0] !== "round_trip";
