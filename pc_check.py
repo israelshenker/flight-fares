@@ -170,6 +170,39 @@ def main():
         LOCK.unlink(missing_ok=True)
 
 
+SCHEDULE_PS = r"""
+$out = foreach ($t in Get-ScheduledTask) {
+  $acts = ($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join ' '
+  if ($acts -notmatch 'run-check') { continue }
+  $trig = foreach ($g in $t.Triggers) {
+    $kind = $g.CimClass.CimClassName -replace '^MSFT_Task', '' -replace 'Trigger$', ''
+    $rep = if ($g.Repetition.Interval) { "repeat every $($g.Repetition.Interval)" } else { 'no repeat' }
+    "$kind from $($g.StartBoundary), $rep, enabled=$($g.Enabled)"
+  }
+  "task '$($t.TaskPath)$($t.TaskName)' ($($t.State)): " + ($(if ($trig) { $trig -join ' | ' } else { 'no triggers' }))
+}
+if ($out) { $out -join "`n" } else { 'no scheduled task runs run-check' }
+"""
+
+
+def note_schedule(memo):
+    """Write the Task Scheduler settings for the tracker into the log when they change (and once a
+    day), so they can be seen from the Dropbox copy of the log."""
+    try:
+        r = run("powershell", "-NoProfile", "-NonInteractive", "-Command", SCHEDULE_PS, check=False, timeout=60)
+        text = (r.stdout or r.stderr).strip() or "nothing returned"
+    except Exception as e:
+        text = f"couldn't read: {e}"
+    last = memo.get("schedule_logged_at")
+    stale = not last or now() - datetime.fromisoformat(last) > timedelta(days=1)
+    if text != memo.get("schedule") or stale:
+        for line in text.splitlines():
+            log(f"Task Scheduler: {line.strip()}")
+        memo["schedule"] = text
+        memo["schedule_logged_at"] = now().isoformat(timespec="seconds")
+        write_memo(memo)
+
+
 def work():
     # 2. up to date with GitHub
     sync()
@@ -177,6 +210,7 @@ def work():
         (HERE / name).unlink(missing_ok=True)
     memo = read_memo()
     t = now()
+    note_schedule(memo)
 
     # 3. pick at most one job
     recent = [x for x in memo.get("full_checks", []) if t - datetime.fromisoformat(x) < timedelta(days=1)]
