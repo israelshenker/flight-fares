@@ -717,6 +717,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False):
             SKIPPED.write_text("1")  # tells the workflow not to start the next check (one chain only)
             return 0
     cfg = read_json(CONFIG, {})
+    split_round_trips(cfg)  # saved with this check's results (merge repeats it on GitHub's newest copy)
     if travel_day:
         today = local_today().isoformat()
         recent = datetime.now(timezone.utc) - TRAVEL_DAY_SKIP_IF_CHECKED
@@ -1353,6 +1354,36 @@ def archive_past_dates(cfg, latest, rows):
     write_json(ARCHIVE, archive)
 
 
+def split_round_trips(cfg):
+    """Round trips are tracked as their two one-way legs (user: "they should be found one way"),
+    so the legs can be matched up any way. Replaces each round trip in config.json with an
+    outbound leg (same bags, passengers and time window) and a return leg (same bags and
+    passengers), both in the round trip's trips. A round trip's price alert is for the whole trip,
+    so it isn't copied. Returns True if config.json changed."""
+    rts = [w for w in cfg.get("watches", []) if w.get("return")]
+    if not rts:
+        return False
+    keep = [w for w in cfg["watches"] if not w.get("return")]
+    by_key = {watch_key(w): w for w in keep}
+    for w in rts:
+        bags = {f: w[f] for f in ("carry_on", "checked", "adults") if w.get(f)}
+        out = {"origin": w["origin"], "dest": w["dest"], "depart": w["depart"], "return": "", **bags}
+        if w.get("time_from") is not None:
+            out["time_from"], out["time_to"] = w["time_from"], w.get("time_to", 24)
+        back = {"origin": w["dest"], "dest": w["origin"], "depart": w["return"], "return": "", **bags}
+        for leg in (out, back):
+            have = by_key.get(watch_key(leg))
+            if have is None:
+                have = by_key[watch_key(leg)] = leg
+                keep.append(leg)
+            if w.get("trips"):
+                have["trips"] = sorted(set(have.get("trips") or []) | set(w["trips"]))
+    print(f"  split {len(rts)} round trips into one-way legs ({len(keep) - (len(cfg['watches']) - len(rts))} new)")
+    cfg["watches"] = keep
+    vault.write_text(CONFIG, json.dumps(cfg, indent=2) + "\n")
+    return True
+
+
 def drop_past_dates(cfg):
     """Remove flights whose departure date has passed (Eastern time) from config.json, along with
     past per-date switches, so it doesn't keep growing. (Their change-log rows are dropped in
@@ -1378,6 +1409,7 @@ def merge():
     res = json.loads(RESULTS.read_text(encoding="utf-8"))
     DATA.mkdir(exist_ok=True)
     cfg = read_json(CONFIG, {})
+    split_round_trips(cfg)  # a round trip saved from an older copy of the page meanwhile
     latest = read_json(LATEST, {})
     state = read_json(STATE, {})
     stamp = res["stamp"]

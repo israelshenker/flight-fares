@@ -122,8 +122,6 @@ table.grid td a.gone{color:var(--up);font-weight:650;opacity:.8}
 table.grid td.best{background:color-mix(in srgb,var(--down) 13%,transparent)}
 table.grid td.best a{text-decoration:underline;text-decoration-color:var(--down);text-underline-offset:3px}
 .gsk{display:block;font-size:11px;font-weight:600;color:#a21caf;border-radius:4px;padding:0 3px;margin:1px -3px 0}
-.grid a.leg{font-style:italic}
-.legnote{display:block;font-size:11px;color:var(--muted, #6b7280)}
 .gone1{display:block;font-size:11px;font-weight:600;color:#0369a1;border-radius:4px;padding:0 3px;margin:1px -3px 0}
 @media (prefers-color-scheme:dark){.gone1{color:#7dd3fc}}
 .stop1{font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;background:color-mix(in srgb,#0284c7 15%,transparent);color:#0369a1;flex:none}
@@ -670,20 +668,6 @@ let sortBest = false;  // calendar: sort by best price (skiplagged when cheaper)
 // "Compare dates": one row per route, one column per date, cheapest tracked nonstop in each cell.
 function compareHtml(watches) {
   const rows = new Map();  // "O-D" -> {date: {price, key, airline, skip}}
-  // Round trips (user: "handle the round trips as individual legs"): each one-way leg the tracker
-  // priced for a round trip fills its own route and date, unless a tracked one-way there is cheaper.
-  const addLeg = (o, d, date, leg, w) => {
-    if (!leg || leg.price == null) return;
-    const r = rows.get(`${o}-${d}`) || {}, old = r[date];
-    if (old && !old.na && old.price <= leg.price) return;
-    r[date] = {price: leg.price, key: wKey(w), airline: leg.airline, skip: old?.skip, one: old?.one, cls: "leg", dot: "", leg: true, bag: "",
-      tip: `One way: a leg of the round trip ${niceDate(w.depart)} to ${niceDate(w.return)}${leg.flight ? ` · ${flightLabel(leg.flight)}` : ""}${leg.departs ? ` at ${timeLabel(leg.departs)}` : ""}`};
-    rows.set(`${o}-${d}`, r);
-  };
-  for (const w of watches.filter(w => w.return)) {
-    const ow = latest[wKey(w)]?.one_ways;
-    if (ow) { addLeg(w.origin, w.dest, w.depart, ow.out, w); addLeg(w.dest, w.origin, w.return, ow.back, w); }
-  }
   for (const w of watches) {
     if (w.return) continue;
     const cur = latest[wKey(w)];
@@ -710,7 +694,7 @@ function compareHtml(watches) {
   const tables = [["From Florida", [...rows].filter(([k]) => fromFL(k))],
                   ["To Florida", [...rows].filter(([k]) => !fromFL(k) && toFL(k))],
                   ["Elsewhere", [...rows].filter(([k]) => !fromFL(k) && !toFL(k))]];
-  let out = `<p class="small muted" style="margin:10px 0 0">Cheapest nonstop of the versions you track, per route and date. Green: the route's cheapest date. Purple: its cheapest skiplagged fare. Blue: a cheaper 1-stop fare. Italic "round-trip leg": the one-way fare for one leg of a round trip you track. Tap a date to sort by it; tap a fare to open that route.</p>
+  let out = `<p class="small muted" style="margin:10px 0 0">Cheapest nonstop of the versions you track, per route and date. Green: the route's cheapest date. Purple: its cheapest skiplagged fare. Blue: a cheaper 1-stop fare. Tap a date to sort by it; tap a fare to open that route.</p>
     <div class="row" style="align-items:center;margin:10px 0 0"><span class="small muted">Sort by</span><div class="seg">
       <label><input type="radio" name="sortby" value="nonstop"${sortBest ? "" : " checked"}>Nonstop</label>
       <label><input type="radio" name="sortby" value="best"${sortBest ? " checked" : ""}>Best price</label>
@@ -747,7 +731,7 @@ function compareHtml(watches) {
           if (c.na && c.gone) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="gone" title="${esc(`Had nonstop fares${c.gone.at ? " until " + when(c.gone.at) : ""} (last $${c.gone.price}${c.gone.low ? `, lowest $${c.gone.low}` : ""}); none found on the latest check`)}">GONE</a>${c.gone.price != null ? `<span class="wasprice">$${c.gone.price}</span>` : ""}</td>`;
           if (c.na) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="na" title="Tracked, but no nonstop flights were found on the latest check">N/A</a></td>`;
           const sk = c.skip && c.skip < c.price ? c.skip : null;
-          return `<td class="num${many && c.price === min ? " best" : ""}"><a href="#r=${encodeURIComponent(c.key)}" title="${esc([c.airline, c.tip, c.bag].filter(Boolean).join(" · "))}" class="${c.cls.trim()}">${c.dot}$${c.price}${c.bag ? '<span class="bagflag">*</span>' : ""}</a>${c.leg ? '<span class="legnote">round-trip leg</span>' : ""}${sk ? `<span class="gsk${manySkips && sk === skipMin ? " best" : ""}">skip $${sk}</span>` : ""}${c.one && c.one < c.price ? `<span class="gone1">1 stop $${c.one}</span>` : ""}</td>`;
+          return `<td class="num${many && c.price === min ? " best" : ""}"><a href="#r=${encodeURIComponent(c.key)}" title="${esc([c.airline, c.tip, c.bag].filter(Boolean).join(" · "))}" class="${c.cls.trim()}">${c.dot}$${c.price}${c.bag ? '<span class="bagflag">*</span>' : ""}</a>${sk ? `<span class="gsk${manySkips && sk === skipMin ? " best" : ""}">skip $${sk}</span>` : ""}${c.one && c.one < c.price ? `<span class="gone1">1 stop $${c.one}</span>` : ""}</td>`;
         }).join("")}</tr>`;
       }).join("")}</tbody></table></div>`;
   }
@@ -1222,12 +1206,7 @@ function render() {
   if (state.last_run?.blocked) warns.push(`Google blocked most searches on the last check, so fares shown are from the last good check. Trying again in about 15 minutes.`);
   const extra = state.last_run?.extra_errors || 0;  // refused 1-stop / skiplagged lookups: a quiet note, not a failure
   $("warnings").innerHTML = warns.map(w => `<div class="warn">${w}</div>`).join("")
-    + (extra ? `<div class="small muted" style="margin:6px 0">Google blocked ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again next hour. Nonstop fares aren't affected.</div>` : "")
-    + (() => {  // round trips added before they were added as legs: offer to split them
-      const rts = all.filter(w => w.return);
-      return rts.length ? `<div class="warn">${rts.length} round trip${rts.length > 1 ? "s are" : " is"} tracked as round trips, so ${rts.length > 1 ? "their" : "its"} legs can't be matched up separately. <button class="link" id="btnSplitRT">Split into one-way legs</button> <span class="msg" id="splitMsg"></span></div>` : "";
-    })();
-  if ($("btnSplitRT")) $("btnSplitRT").onclick = splitRoundTrips;
+    + (extra ? `<div class="small muted" style="margin:6px 0">Google blocked ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again next hour. Nonstop fares aren't affected.</div>` : "");
 
   renderViewSwitch();
   if (!all.length) {
@@ -1668,32 +1647,6 @@ function newWatches(includeTracked = false) {
     if (o !== d && dep >= today && (includeTracked || !have.has(wKey(w))) && !seen.has(wKey(w))) { out.push(w); seen.add(wKey(w)); }
   }
   return out;
-}
-// Replace every round trip with its two one-way legs (same bags and passengers; the time window
-// stays on the outbound leg; trips carry over). A round-trip price alert is for the whole trip,
-// so it isn't copied to the legs. The round trips' history goes to Archived like any removed route.
-function splitRoundTrips() {
-  if (!needToken(splitRoundTrips)) return;
-  save(async () => {
-    await updateConfig(c => {
-      const byKey = new Map(c.watches.filter(w => !w.return).map(w => [wKey(w), w]));
-      const add = (leg, trips) => {
-        const k = wKey(leg), have = byKey.get(k);
-        if (have) { if (trips?.length) have.trips = [...new Set([...(have.trips || []), ...trips])]; return; }
-        if (trips?.length) leg.trips = [...trips];
-        byKey.set(k, leg);
-      };
-      for (const w of c.watches.filter(w => w.return)) {
-        const bags = {};
-        for (const f of ["carry_on", "checked", "adults"]) if (w[f]) bags[f] = w[f];
-        const out = {origin: w.origin, dest: w.dest, depart: w.depart, return: "", ...bags};
-        if (w.time_from != null) { out.time_from = w.time_from; out.time_to = w.time_to; }
-        add(out, w.trips);
-        add({origin: w.dest, dest: w.origin, depart: w.return, return: "", ...bags}, w.trips);
-      }
-      c.watches = [...byKey.values()];
-    }, "Split round trips into one-way legs from web page");
-  }, $("splitMsg"));
 }
 function updateAddCount() {
   $("retRow").hidden = checkedVals("trip")[0] !== "round_trip";
