@@ -2190,7 +2190,8 @@ $("btnUnlock").onclick = async () => {
   const pass = $("passInput").value;
   if (!pass || !vaultInfo) return;
   $("unlockMsg").className = "msg"; $("unlockMsg").textContent = "Checking…";
-  const k = await deriveVaultKey(pass, vaultInfo);
+  // Copying a passphrase often picks up a space or line break at either end; try without them too.
+  const k = await deriveVaultKey(pass, vaultInfo) || (pass.trim() !== pass && await deriveVaultKey(pass.trim(), vaultInfo));
   if (!k) { $("unlockMsg").className = "msg bad"; $("unlockMsg").textContent = "That passphrase doesn't match. Check for typos and capital letters."; return; }
   vaultKey = k;
   try { localStorage.setItem("vaultKey:" + vaultInfo.salt, bytes64(await crypto.subtle.exportKey("raw", k))); } catch {}
