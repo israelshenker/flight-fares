@@ -691,7 +691,9 @@ def route_link(key):
     return f"{PAGE_URL}#r={urllib.parse.quote(key, safe='')}"
 
 
-BACKUP_IF_OLDER_THAN = timedelta(minutes=45)
+# The PC looks every 15 minutes; 55 (not 45) makes that hourly, since a check's time is when it started.
+BACKUP_IF_OLDER_THAN = timedelta(minutes=55)
+SECOND_TRY_PAUSE = (60, 90)  # seconds before searches Google refused get one more try at the end
 # Google sometimes answers every search from a GitHub machine with an empty page (Nov 2026: 17 of 19,
 # 20 of 21 searches in one check), which three checks in a row turned into GONE for most routes.
 # A check where more than half the searches come back empty is "blocked": empty results count
@@ -707,7 +709,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False):
     if not CONFIG.exists():
         print("No config.json yet. Add flights on the web page first.")
         return 0
-    if backup:  # scheduled and chained starts: only if no full check ran in the last 45 minutes
+    if backup:  # scheduled and chained starts: only if no full check started in the last 55 minutes
         last_run = read_json(STATE, {}).get("last_run") or {}
         last = last_run.get("at")
         if last and not last_run.get("blocked") and datetime.now(timezone.utc) - datetime.fromisoformat(last) < BACKUP_IF_OLDER_THAN:
@@ -773,11 +775,22 @@ def search(only_new=False, travel_day=False, backup=False, everything=False):
     fares, errors, done, empty_streaks = {}, [], 0, {}
     empties = []  # (covered routes, label, i, expected flights) for searches that came back empty
     extra_errors = []  # 1-stop and skiplagged lookups Google refused; nonstop fares don't depend on them
-    for i, (dep, ret, carry, checked, pax, origins, dests, covered) in enumerate(searches):
+    # Searches Google refused (Blocked, after run_search's quick retries) go to the end of the
+    # list for one more try after a pause, since the refusals tend to come in short spells.
+    queue = [(i, s, False) for i, s in enumerate(searches)]
+    pos, paused = 0, False
+    while pos < len(queue):
+        i, s, second_try = queue[pos]
+        pos += 1
+        dep, ret, carry, checked, pax, origins, dests, covered = s
         if time.monotonic() - started > TIME_BUDGET_SECONDS:
-            print(f"  Time budget reached; {len(searches) - i} searches left for next run.")
+            print(f"  Time budget reached; {len(queue) - pos + 1} searches left for next run.")
             break
-        if i:
+        if second_try and not paused:
+            paused = True
+            print(f"  Trying {len(queue) - pos + 1} refused searches once more after a pause")
+            time.sleep(random.uniform(*SECOND_TRY_PAUSE))
+        elif pos > 1:
             time.sleep(3 + random.random() * 4)  # be gentle with Google
         bags = f" carry-on {carry} checked {checked}" if carry or checked else ""
         label = f"{','.join(origins)} -> {','.join(dests)} {dep}{' / ' + ret if ret else ''}{bags}"
@@ -789,6 +802,15 @@ def search(only_new=False, travel_day=False, backup=False, everything=False):
         except EmptyResults:
             done += 1
             empties.append((covered, label, i, True))
+            continue
+        except google_flights.Blocked as e:
+            if not second_try:
+                queue.append((i, s, True))
+                log(f"  {label}: Google refused it; trying again at the end of the check",
+                    f"  search {i + 1}: Google refused it; trying again at the end of the check")
+                continue
+            errors.append(f"{label}: {type(e).__name__}")
+            log(f"  ERROR {label}: {e}", f"  ERROR in a search: {type(e).__name__}")
             continue
         except Exception as e:
             errors.append(f"{label}: {type(e).__name__}")
