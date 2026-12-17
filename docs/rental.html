@@ -174,7 +174,7 @@ for (let h = 0; h < 24; h++) for (const m of ["00", "30"]) {
 }
 for (const id of ["fPT", "fDT"]) $(id).innerHTML = TIMES.map(t => `<option${t === "09:00 AM" ? " selected" : ""}>${esc(t)}</option>`).join("");
 // Car types as Costco Travel lists them.
-const CAR_TYPES = ["Economy Car","Compact Car","Intermediate Car","Standard Car","Full-size Car","Premium Car","Luxury Car","Standard Convertible","Compact SUV","Intermediate SUV","Standard SUV","Standard Elite SUV","Full-size SUV","Premium SUV","Specialty SUV","Standard Crossover","Premium Crossover","Recreational 4 door","Premium Specialty","Mini Van","Standard Van","Full-size Van","Midsize Pickup","Full-size Pickup"];
+const CAR_TYPES = ["Economy Car","Compact Car","Intermediate Car","Standard Car","Full-size Car","Premium Car","Luxury Car","Standard Convertible","Standard Sporty Car","Electric Car","Hybrid Car","Compact SUV","Intermediate SUV","Standard SUV","Standard Elite SUV","Full-size SUV","Premium SUV","Luxury SUV","Large Luxury SUV","Specialty SUV","Standard Crossover","Premium Crossover","Recreational 4 door","Premium Specialty","Mini Van","Standard Van","Full-size Van","Cargo Van","Midsize Pickup","Full-size Pickup"];
 $("fCustom").innerHTML = `<option value="">None</option>` + CAR_TYPES.map(t => `<option>${esc(t)}</option>`).join("");
 const isZip = loc => /^\d{5}$/.test(loc || "");
 // Cheapest price row of one car type in a check (null type: any type).
