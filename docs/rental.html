@@ -304,7 +304,6 @@ function tripHtml(t, i) {
       <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${series(t).map(sr => `<th>${esc(sr.k)}</th>`).join("")}</tr></thead><tbody>${checks.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${series(t).map(sr => { const r = lowest(c, sr.type); return `<td>${r ? esc(usd(r.p)) : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
     </details>
     <details><summary>All prices from ${esc(when(last.checked))} ET</summary>
-      <div class="groups">${Object.entries(last.groups || {}).sort((a, b) => a[1] - b[1]).map(([k, v]) => `<span>${esc(k)} from <b>${esc(usd(v))}</b></span>`).join("")}</div>
       <div class="scroll"><table><thead><tr><th>Car type</th>${cos.map(c => { const [co, br] = c.split("|"); return `<th>${esc(co)}${br ? `<br>${esc(br.split(",")[0])}` : ""}</th>`; }).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
     </details></div>`;
 }
