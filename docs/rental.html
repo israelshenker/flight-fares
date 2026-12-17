@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Rental Cars</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1c1e;--muted:#6b6b70;--line:#e4e2dc;--up:#b42318;--down:#067647;--accent:#2754c5;--accent-ink:#fff;--soft:#eef2fc;--warn-bg:#fff6e5;--warn-ink:#8a4b00;--suv:#c2410c}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1c1c1f;--ink:#f2f2f3;--muted:#9a9aa1;--line:#2c2c31;--up:#f97066;--down:#47cd89;--accent:#8ea8ff;--accent-ink:#10131c;--soft:#23283a;--warn-bg:#3a2a10;--warn-ink:#ffcf85;--suv:#fb923c}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(24px + env(safe-area-inset-top)) 16px 60px}
+main{max-width:860px;margin:0 auto}
+h1{font-size:26px;margin:0;letter-spacing:-.01em}
+h2{font-size:17px;margin:0 0 10px}
+h3{font-size:16px;margin:0}
+a{color:var(--accent)}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;cursor:pointer;min-height:36px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.link{border:0;background:none;color:var(--accent);padding:0;min-height:0}
+button.stop{font-size:13px;padding:3px 10px;color:var(--muted)}
+button.stop:hover,button.danger{color:var(--up);border-color:var(--up)}
+button:disabled{opacity:.5;cursor:default}
+.status{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--down);flex:none}
+.dot.busy{background:var(--accent);animation:pulse 1.2s infinite}
+.dot.bad{background:var(--up)}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.dot.busy{animation:none}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input,select{font:inherit;font-size:16px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
+input.code{width:150px}
+input[type=number]{width:120px}
+ol.steps{margin:6px 0 12px;padding-left:22px}
+ol.steps li{margin:3px 0}
+.msg{font-size:14px;margin-top:6px}
+.msg.bad{color:var(--up)}
+.trip{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.trip .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0 6px}
+.fig{border-left:5px solid var(--c);padding:2px 10px}
+.fig b{display:block;font-size:26px;line-height:1.15}
+.fig span{font-size:13px;color:var(--muted)}
+.fig small{display:block;font-size:13px;font-weight:600}
+.down{color:var(--down)}.up{color:var(--up)}
+.chart{width:100%;height:170px;display:block;margin-top:6px}
+.chart text{fill:var(--muted);font-size:12px}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--accent);font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td.best{font-weight:700;color:var(--down)}
+.groups{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.groups span{background:var(--soft);border-radius:999px;padding:3px 10px;font-size:13px}
+.confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+.empty{text-align:center;padding:28px 16px}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Rental Cars</h1>
+      <div class="muted small">Costco Travel prices, checked every morning. Totals include taxes and fees. <a href="./">Flight fares</a></div>
+    </div>
+    <div class="actions">
+      <button class="primary" id="btnAdd" hidden>+ Add a search</button>
+    </div>
+  </header>
+
+  <div class="status" id="status"><span class="dot busy"></span><span>Loading…</span></div>
+
+  <section class="panel" id="tokenPanel" hidden>
+    <h2 id="tokenHead">Connect your GitHub key</h2>
+    <p class="small" id="tokenWhy">This page reads your private rental-car-tracker repo, so it needs your GitHub key. The key you use on the Flight fares page works once it can open rental-car-tracker too:</p>
+    <ol class="steps small">
+      <li>Open <a href="https://github.com/settings/personal-access-tokens" target="_blank" rel="noopener">your GitHub fine-grained tokens</a> and sign in if asked.</li>
+      <li>Click the token named <b>Flight Fares page</b>.</li>
+      <li>Click <b>Edit</b>. Under <b>Repository access</b>, open <b>Select repositories</b> and tick <b>rental-car-tracker</b>.</li>
+      <li>Check that <b>Contents</b> still says <b>Read and write</b>, then click <b>Update</b> at the bottom.</li>
+      <li>Come back here and reload this page.</li>
+    </ol>
+    <p class="small">No key saved in this browser? Paste one here (it stays only in this browser):</p>
+    <div class="row">
+      <label class="f" style="flex:1 1 260px">GitHub key <input type="password" id="tokenInput" autocomplete="off" placeholder="github_pat_…"></label>
+      <button class="primary" id="btnSaveToken">Save key</button>
+    </div>
+    <div class="msg" id="tokenMsg"></div>
+  </section>
+
+  <section class="panel" id="addPanel" hidden>
+    <h2>Add a search</h2>
+    <form id="addForm" novalidate>
+      <div class="row">
+        <label class="f">Pick up at (airport code) <input class="code" id="fLoc" placeholder="e.g. EWR" maxlength="40" autocapitalize="characters"></label>
+        <label class="f">Return to (leave empty for same place) <input class="code" id="fDrop" placeholder="same place" maxlength="40" autocapitalize="characters"></label>
+      </div>
+      <div class="row">
+        <label class="f">Pick-up date <input type="date" id="fPD"></label>
+        <label class="f">Time <select id="fPT"></select></label>
+        <label class="f">Return date <input type="date" id="fDD"></label>
+        <label class="f">Time <select id="fDT"></select></label>
+      </div>
+      <div class="row">
+        <label class="f">Email me when the cheapest car is at or under ($ total, optional) <input type="number" id="fAlert" min="1" step="1" placeholder="none"></label>
+      </div>
+      <div class="actions">
+        <button class="primary" type="submit" id="btnSave">Save search</button>
+        <button type="button" id="btnCancel">Cancel</button>
+      </div>
+      <div class="msg" id="addMsg"></div>
+    </form>
+    <p class="muted small" style="margin:10px 0 0">The next morning's check picks it up. All car types are checked, signed out, on Costco Travel.</p>
+  </section>
+
+  <div id="trips"></div>
+  <p class="muted small">Prices from <a href="https://www.costcotravel.com/Rental-Cars" target="_blank" rel="noopener">Costco Travel</a> can change. Booking needs a Costco membership. Nothing here books or holds a car.</p>
+</main>
+
+<script src="common.js?v=1"></script>
+<script>
+{
+const OWNER = "israelshenker", REPO = "rental-car-tracker";
+const API = `https://api.github.com/repos/${OWNER}/${REPO}`;
+let token = null;
+try { token = localStorage.getItem("ghToken"); } catch {}
+let trips = {doc: null, sha: null}, prices = {searches: {}}, busy = false;
+
+const usd = n => "$" + Math.round(n).toLocaleString("en-US");
+const shortDay = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", {month: "short", day: "numeric"}); };
+const dayOf = s => new Date(s).toLocaleDateString("en-US", {month: "short", day: "numeric", timeZone: "America/New_York"});
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const b64enc = s => { let t = ""; for (const x of new TextEncoder().encode(s)) t += String.fromCharCode(x); return btoa(t); };
+const b64dec = s => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, "")), c => c.charCodeAt(0)));
+
+function setStatus(kind, text) { $("status").innerHTML = `<span class="dot ${kind}"></span><span>${esc(text)}</span>`; }
+
+async function gh(path, opts = {}) {
+  const headers = {Accept: "application/vnd.github+json", ...(opts.headers || {})};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(API + path, {cache: "no-store", ...opts, headers});
+  if (!res.ok) { const e = new Error(`GitHub error ${res.status}`); e.status = res.status; try { e.detail = (await res.json()).message; } catch {} throw e; }
+  return res;
+}
+async function readJson(path) {
+  try {
+    const j = await (await gh(`/contents/${path}`)).json();
+    return {doc: JSON.parse(b64dec(j.content)), sha: j.sha};
+  } catch (e) { if (e.status === 404 && path !== "trips.json") return {doc: null, sha: null}; throw e; }
+}
+
+// Times as Costco Travel lists them: "09:00 AM", with Noon and Midnight.
+const TIMES = [];
+for (let h = 0; h < 24; h++) for (const m of ["00", "30"]) {
+  if (h === 0 && m === "00") TIMES.push("Midnight");
+  else if (h === 12 && m === "00") TIMES.push("Noon");
+  else TIMES.push(`${String(h % 12 || 12).padStart(2, "0")}:${m} ${h < 12 ? "AM" : "PM"}`);
+}
+for (const id of ["fPT", "fDT"]) $(id).innerHTML = TIMES.map(t => `<option${t === "09:00 AM" ? " selected" : ""}>${esc(t)}</option>`).join("");
+const niceTime = t => t === "Noon" || t === "Midnight" ? t : t.replace(/^0/, "").replace(":00", "");
+
+function showToken(why) {
+  $("tokenPanel").hidden = false; $("btnAdd").hidden = true;
+  if (why) $("tokenWhy").textContent = why;
+}
+
+async function load() {
+  if (!token) { setStatus("bad", "Connect your GitHub key to see your rental searches."); showToken(); return; }
+  setStatus("busy", "Loading…");
+  try {
+    trips = await readJson("trips.json");
+    prices = (await readJson("data/prices.json")).doc || {searches: {}};
+  } catch (e) {
+    if (e.status === 401) { setStatus("bad", "GitHub didn't accept the saved key. It may have expired."); showToken("GitHub didn't accept the key saved in this browser. Make a new one or paste the right one below."); return; }
+    if (e.status === 404 || e.status === 403) { setStatus("bad", "Your key can't open rental-car-tracker yet."); showToken(); return; }
+    setStatus("bad", "Couldn't reach GitHub. Reload to try again."); return;
+  }
+  $("tokenPanel").hidden = true; $("btnAdd").hidden = false;
+  render();
+}
+
+function latestChecked() {
+  let last = null;
+  for (const s of Object.values(prices.searches || {})) for (const c of s.checks || []) if (!last || c.checked > last) last = c.checked;
+  return last;
+}
+
+function render() {
+  const list = trips.doc?.trips || [];
+  const last = latestChecked();
+  setStatus("", `${list.length} search${list.length === 1 ? "" : "es"} tracked.${last ? ` Last checked ${when(last)} ET (${ago(last)}).` : " Not checked yet."}`);
+  if (!list.length) { $("trips").innerHTML = `<div class="panel empty"><h2>No searches yet</h2><p class="muted">Add a search and the next morning's check will price it.</p></div>`; return; }
+  $("trips").innerHTML = list.map((t, i) => tripHtml(t, i)).join("");
+  document.querySelectorAll("svg.chart").forEach(svg => { const ro = new ResizeObserver(() => draw(svg)); ro.observe(svg); });
+}
+
+function tripHtml(t, i) {
+  const checks = (prices.searches?.[t.id]?.checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1);
+  const last = checks[checks.length - 1], prev = checks[checks.length - 2];
+  const where = t.dropoff_location ? `${t.location} to ${t.dropoff_location}` : t.location;
+  const head = `<div class="top"><div><h3>${esc(t.name || where)}</h3>
+    <div class="muted small">${esc(where)} · pick up ${esc(niceDate(t.pickup_date))} ${esc(niceTime(t.pickup_time))} · return ${esc(niceDate(t.dropoff_date))} ${esc(niceTime(t.dropoff_time))}</div></div>
+    <div data-confirm-box="${i}"><button class="stop" data-stop="${i}">Stop tracking</button></div></div>`;
+  if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. The next morning's check will price it.</p></div>`;
+  const g = (c, k) => c?.groups?.[k] ?? null;
+  const delta = k => {
+    if (!prev || g(prev, k) == null || g(last, k) == null) return "";
+    const d = g(last, k) - g(prev, k);
+    return d === 0 ? `<small class="muted">Same as ${esc(dayOf(prev.checked))}</small>` : `<small class="${d < 0 ? "down" : "up"}">${d < 0 ? "Down" : "Up"} ${esc(usd(Math.abs(d)))} since ${esc(dayOf(prev.checked))}</small>`;
+  };
+  const best = (last.prices || []).filter(r => / Car$/.test(r.type)).sort((a, b) => a.p - b.p)[0];
+  const alert = t.alert_below != null ? Number(t.alert_below) : null;
+  const figs = [
+    {c: "var(--accent)", v: g(last, "Car") != null ? usd(g(last, "Car")) : "None", l: "Cheapest car" + (best ? ` (${best.co} ${best.type.replace(/ Car$/, "").toLowerCase()})` : ""), d: delta("Car")},
+    {c: "var(--suv)", v: g(last, "SUV") != null ? usd(g(last, "SUV")) : "None", l: "Cheapest SUV", d: delta("SUV")},
+    {c: "#d4a017", v: alert != null ? usd(alert) : "Not set", l: "Alert price", d: alert != null && g(last, "Car") != null ? (g(last, "Car") <= alert ? `<small class="down">Reached</small>` : `<small class="muted">${esc(usd(g(last, "Car") - alert))} to go</small>`) : ""}
+  ];
+  const cos = [...new Set((last.prices || []).map(r => r.co))].sort();
+  const types = [...new Set((last.prices || []).map(r => r.type))];
+  const rows = types.map(ty => {
+    const row = last.prices.filter(r => r.type === ty), lo = Math.min(...row.map(r => r.p));
+    return `<tr><td>${esc(ty)}</td>${cos.map(c => { const r = row.find(x => x.co === c); return r ? `<td class="${r.p === lo ? "best" : ""}">${esc(usd(r.p))}</td>` : "<td>—</td>"; }).join("")}</tr>`;
+  }).join("");
+  return `<div class="trip">${head}
+    <div class="figs">${figs.map(f => `<div class="fig" style="--c:${f.c}"><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
+    ${checks.length > 1 ? `<svg class="chart" data-trip="${i}" role="img" aria-label="Cheapest car and SUV by day"></svg>
+      <div class="legend"><span><i style="background:var(--accent)"></i>Cheapest car</span><span><i style="background:var(--suv)"></i>Cheapest SUV</span></div>` : ""}
+    <details><summary>All prices from ${esc(when(last.checked))} ET</summary>
+      <div class="groups">${Object.entries(last.groups || {}).sort((a, b) => a[1] - b[1]).map(([k, v]) => `<span>${esc(k)} from <b>${esc(usd(v))}</b></span>`).join("")}</div>
+      <div class="scroll"><table><thead><tr><th>Car type</th>${cos.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
+    </details></div>`;
+}
+
+function draw(svg) {
+  const t = trips.doc.trips[+svg.dataset.trip];
+  const checks = (prices.searches?.[t.id]?.checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1);
+  const W = svg.clientWidth, H = svg.clientHeight; svg.replaceChildren(); if (!W || checks.length < 2) return;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const NS = "http://www.w3.org/2000/svg", el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const css = getComputedStyle(document.documentElement);
+  const series = [["Car", css.getPropertyValue("--accent")], ["SUV", css.getPropertyValue("--suv")]];
+  const vals = checks.flatMap(c => series.map(s => c.groups?.[s[0]]).filter(v => v != null));
+  if (!vals.length) return;
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(15, (hi - lo) * .15); lo -= pad; hi += pad;
+  const m = {l: 50, r: 10, t: 8, b: 22}, n = checks.length;
+  const x = i => m.l + i * (W - m.l - m.r) / (n - 1), y = v => m.t + (hi - v) * (H - m.t - m.b) / (hi - lo);
+  for (let k = 0; k <= 3; k++) { const v = lo + (hi - lo) * k / 3; svg.append(el("line", {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: "currentColor", "stroke-opacity": .1})); const tx = el("text", {x: m.l - 6, y: y(v) + 4, "text-anchor": "end"}); tx.textContent = usd(v); svg.append(tx); }
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((W - m.l) / 64))));
+  checks.forEach((c, i) => { if (i % step === 0 || i === n - 1) { const tx = el("text", {x: x(i), y: H - 5, "text-anchor": "middle"}); tx.textContent = dayOf(c.checked); svg.append(tx); } });
+  for (const [k, color] of series) {
+    const pts = checks.map((c, i) => [i, c.groups?.[k]]).filter(p => p[1] != null);
+    if (pts.length > 1) svg.append(el("path", {d: pts.map((p, j) => `${j ? "L" : "M"}${x(p[0])} ${y(p[1])}`).join(""), fill: "none", stroke: color, "stroke-width": 3, "stroke-linejoin": "round"}));
+    for (const p of pts) { const d = el("circle", {cx: x(p[0]), cy: y(p[1]), r: 4, fill: color}); const tt = el("title", {}); tt.textContent = `${dayOf(checks[p[0]].checked)}: ${k.toLowerCase()} ${usd(p[1])}`; d.append(tt); svg.append(d); }
+  }
+}
+
+// Saves trips.json with the change made by edit(list); retries once if it changed meanwhile.
+async function saveTrips(edit, message) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) trips = await readJson("trips.json");
+    const doc = structuredClone(trips.doc || {trips: []});
+    doc.trips = edit(doc.trips || []);
+    try {
+      const res = await gh("/contents/trips.json", {method: "PUT", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({message, sha: trips.sha, content: b64enc(JSON.stringify(doc, null, 2) + "\n")})});
+      const j = await res.json();
+      trips = {doc, sha: j.content.sha};
+      return;
+    } catch (e) { if (e.status !== 409 || attempt) throw e; }
+  }
+}
+
+$("btnAdd").onclick = () => {
+  $("addPanel").hidden = false; $("addMsg").textContent = "";
+  $("fPD").min = $("fDD").min = todayIso();
+  $("fLoc").focus();
+};
+$("btnCancel").onclick = () => { $("addPanel").hidden = true; };
+$("fPD").addEventListener("change", () => { if ($("fPD").value && (!$("fDD").value || $("fDD").value <= $("fPD").value)) { const d = new Date($("fPD").value + "T12:00"); d.setDate(d.getDate() + 7); $("fDD").value = d.toISOString().slice(0, 10); } });
+
+$("addForm").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  if (busy) return;
+  const loc = $("fLoc").value.trim().toUpperCase(), drop = $("fDrop").value.trim().toUpperCase();
+  const pd = $("fPD").value, dd = $("fDD").value, pt = $("fPT").value, dt = $("fDT").value;
+  const alertVal = $("fAlert").value.trim();
+  const say = t => { $("addMsg").className = "msg bad"; $("addMsg").textContent = t; };
+  if (!loc) return say("Enter where you pick up the car, like EWR.");
+  if (!pd || !dd) return say("Pick both dates.");
+  if (pd < todayIso()) return say("The pick-up date has passed.");
+  const mins = t => t === "Midnight" ? 0 : t === "Noon" ? 720 : (+t.slice(0, 2) % 12) * 60 + +t.slice(3, 5) + (t.endsWith("PM") ? 720 : 0);
+  if (dd < pd || (dd === pd && mins(dt) <= mins(pt))) return say("The return has to come after the pick-up.");
+  if (alertVal && !(+alertVal > 0)) return say("Leave the alert price empty or enter a dollar amount.");
+  const id = `${loc.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${pd}-${Math.random().toString(36).slice(2, 6)}`;
+  const trip = {id, name: `${drop && drop !== loc ? `${loc} to ${drop}` : loc}, ${shortDay(pd)} to ${shortDay(dd)}`, location: loc, dropoff_location: drop === loc ? "" : drop,
+    pickup_date: pd, pickup_time: pt, dropoff_date: dd, dropoff_time: dt, car_types: [], alert_below: alertVal ? Math.round(+alertVal) : null};
+  busy = true; $("btnSave").disabled = true; $("addMsg").className = "msg"; $("addMsg").textContent = "Saving…";
+  try {
+    await saveTrips(list => [...list, trip], `Add rental search ${trip.name}`);
+    $("addForm").reset(); for (const s of ["fPT", "fDT"]) $(s).value = "09:00 AM";
+    $("addPanel").hidden = true; render();
+  } catch (e) {
+    say(e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker. Edit the Flight Fares page token on GitHub and set Contents to Read and write." : "Couldn't save. Check your connection and try again.");
+  } finally { busy = false; $("btnSave").disabled = false; }
+});
+
+$("trips").addEventListener("click", async ev => {
+  const stop = ev.target.closest("[data-stop]"), yes = ev.target.closest("[data-yes]"), no = ev.target.closest("[data-no]");
+  if (stop) {
+    const i = stop.dataset.stop;
+    stop.parentElement.innerHTML = `<span class="confirm">Stop tracking this search? <button class="danger" data-yes="${i}">Stop it</button><button data-no="${i}">Keep it</button></span>`;
+  } else if (no) render();
+  else if (yes && !busy) {
+    const t = trips.doc.trips[+yes.dataset.yes];
+    busy = true; yes.disabled = true; yes.textContent = "Stopping…";
+    try { await saveTrips(list => list.filter(x => x.id !== t.id), `Stop rental search ${t.name}`); render(); }
+    catch { setStatus("bad", "Couldn't save the change. Reload and try again."); }
+    finally { busy = false; }
+  }
+});
+
+$("btnSaveToken").onclick = async () => {
+  const t = $("tokenInput").value.trim();
+  if (!t) return;
+  $("tokenMsg").className = "msg"; $("tokenMsg").textContent = "Checking…";
+  try {
+    const res = await fetch(API, {cache: "no-store", headers: {Authorization: `Bearer ${t}`, Accept: "application/vnd.github+json"}});
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 401) throw new Error("GitHub didn't accept that key. Copy it again and paste the whole thing.");
+    if (!res.ok) throw new Error("That key can't open rental-car-tracker. Follow steps 1 to 4 above.");
+    if (!j.permissions?.push) throw new Error("That key can only read rental-car-tracker. Set Contents to Read and write.");
+    token = t;
+    try { localStorage.setItem("ghToken", t); } catch {}
+    $("tokenInput").value = ""; $("tokenMsg").textContent = "";
+    load();
+  } catch (e) { $("tokenMsg").className = "msg bad"; $("tokenMsg").textContent = e.message; }
+};
+
+load();
+}
+</script>
+</body>
+</html>
