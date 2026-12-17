@@ -57,6 +57,10 @@ ol.steps li{margin:3px 0}
 .legend{display:flex;gap:14px;font-size:13px;color:var(--muted);flex-wrap:wrap}
 .legend i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
 details{margin-top:8px}
+.hist td,.hist th{white-space:nowrap}
+.editbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:10px 0 4px;padding:10px;border:1px solid var(--line);border-radius:10px}
+.editbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
 summary{cursor:pointer;color:var(--accent);font-size:14px}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
@@ -118,7 +122,8 @@ td.best{font-weight:700;color:var(--down)}
       </div>
       <div class="row">
         <label class="f">Custom car type to follow (optional) <select id="fCustom"></select></label>
-        <label class="f">Email me when the cheapest is at or under ($ total, optional) <input type="number" id="fAlert" min="1" step="1" placeholder="none"></label>
+        <label class="f">Alert on <select id="fAlertType"></select></label>
+        <label class="f">Email me when it is at or under ($ total, optional) <input type="number" id="fAlert" min="1" step="1" placeholder="none"></label>
       </div>
       <div class="actions">
         <button class="primary" type="submit" id="btnSave">Save search</button>
@@ -176,6 +181,9 @@ for (const id of ["fPT", "fDT"]) $(id).innerHTML = TIMES.map(t => `<option${t ==
 // Car types as Costco Travel lists them.
 const CAR_TYPES = ["Economy Car","Compact Car","Intermediate Car","Standard Car","Full-size Car","Premium Car","Luxury Car","Standard Convertible","Standard Sporty Car","Electric Car","Hybrid Car","Compact SUV","Intermediate SUV","Standard SUV","Standard Elite SUV","Full-size SUV","Premium SUV","Luxury SUV","Large Luxury SUV","Specialty SUV","Standard Crossover","Premium Crossover","Recreational 4 door","Premium Specialty","Mini Van","Standard Van","Full-size Van","Cargo Van","Midsize Pickup","Full-size Pickup"];
 $("fCustom").innerHTML = `<option value="">None</option>` + CAR_TYPES.map(t => `<option>${esc(t)}</option>`).join("");
+const alertOpts = sel => `<option value=""${!sel ? " selected" : ""}>Cheapest (any car type)</option>` + CAR_TYPES.map(t => `<option${t === sel ? " selected" : ""}>${esc(t)}</option>`).join("");
+$("fAlertType").innerHTML = alertOpts("");
+const typeName = ty => ty === "Mini Van" ? "Minivan" : ty || "Cheapest";
 const isZip = loc => /^\d{5}$/.test(loc || "");
 // Cheapest price row of one car type in a check (null type: any type).
 const lowest = (c, type) => (c?.prices || []).filter(r => !type || r.type === type).sort((a, b) => a.p - b.p)[0] || null;
@@ -187,6 +195,7 @@ function series(t) {
   return out;
 }
 const niceTime = t => t === "Noon" || t === "Midnight" ? t : t.replace(/^0/, "").replace(":00", "");
+const tripTitle = t => `${t.dropoff_location ? `${t.location} to ${t.dropoff_location}` : t.location}${isZip(t.location) ? " area" : ""}, ${shortDay(t.pickup_date)} ${niceTime(t.pickup_time)} to ${shortDay(t.dropoff_date)} ${niceTime(t.dropoff_time)}`;
 
 function showToken(why) {
   $("tokenPanel").hidden = false; $("btnAdd").hidden = true;
@@ -228,9 +237,10 @@ function tripHtml(t, i) {
   const last = checks[checks.length - 1], prev = checks[checks.length - 2];
   const at = l => isZip(l) ? `zip ${l}` : l;
   const where = (t.dropoff_location ? `${at(t.location)} to ${at(t.dropoff_location)}` : at(t.location)) + (isZip(t.location) ? " (4 nearest branches)" : "");
-  const head = `<div class="top"><div><h3>${esc(t.name || where)}</h3>
+  const head = `<div class="top"><div><h3>${esc(tripTitle(t))}</h3>
     <div class="muted small">${esc(where)} · pick up ${esc(niceDate(t.pickup_date))} ${esc(niceTime(t.pickup_time))} · return ${esc(niceDate(t.dropoff_date))} ${esc(niceTime(t.dropoff_time))}</div></div>
-    <div data-confirm-box="${i}"><button class="stop" data-stop="${i}">Stop tracking</button></div></div>`;
+    <div class="btns" data-confirm-box="${i}"><button data-edit="${i}">Edit alert</button><button class="stop" data-stop="${i}">Stop tracking</button></div></div>
+    <div data-editbox="${i}"></div>`;
   if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. Message Claude to check it now, or the 7:40 AM check will price it.</p></div>`;
   const delta = type => {
     const a = lowest(prev, type), b = lowest(last, type);
@@ -238,12 +248,12 @@ function tripHtml(t, i) {
     const d = b.p - a.p;
     return d === 0 ? `<small class="muted">Same as ${esc(dayOf(prev.checked))}</small>` : `<small class="${d < 0 ? "down" : "up"}">${d < 0 ? "Down" : "Up"} ${esc(usd(Math.abs(d)))} since ${esc(dayOf(prev.checked))}</small>`;
   };
-  const alert = t.alert_below != null ? Number(t.alert_below) : null, cheapest = lowest(last, null);
+  const alert = t.alert_below != null ? Number(t.alert_below) : null, watched = lowest(last, t.alert_type || null);
   const figs = series(t).map(sr => {
     const r = lowest(last, sr.type);
     return {c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type)};
   });
-  figs.push({c: "var(--gold)", v: alert != null ? usd(alert) : "Not set", l: "Alert price", d: alert != null && cheapest ? (cheapest.p <= alert ? `<small class="down">Reached</small>` : `<small class="muted">${esc(usd(cheapest.p - alert))} to go</small>`) : ""});
+  figs.push({c: "var(--gold)", v: alert != null ? usd(alert) : "Not set", l: `Alert on ${typeName(t.alert_type)}`, d: alert != null ? (!watched ? `<small class="muted">Not offered now</small>` : watched.p <= alert ? `<small class="down">Reached</small>` : `<small class="muted">${esc(usd(watched.p - alert))} to go</small>`) : ""});
   const colOf = r => r.co + (r.branch ? "|" + r.branch : "");
   const cos = [...new Set((last.prices || []).map(colOf))].sort();
   const types = [...new Set((last.prices || []).map(r => r.type))];
@@ -255,6 +265,10 @@ function tripHtml(t, i) {
     <div class="figs">${figs.map(f => `<div class="fig" style="--c:${f.c}"><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
     ${checks.length > 1 ? `<svg class="chart" data-trip="${i}" role="img" aria-label="Prices by day"></svg>
       <div class="legend">${series(t).map(sr => `<span><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div>` : ""}
+    <details open><summary>Price history (${checks.length} check${checks.length === 1 ? "" : "s"})</summary>
+      ${checks.length < 2 ? `<p class="muted small" style="margin:6px 0">The chart starts after the second check.</p>` : ""}
+      <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${series(t).map(sr => `<th>${esc(sr.k)}</th>`).join("")}</tr></thead><tbody>${checks.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${series(t).map(sr => { const r = lowest(c, sr.type); return `<td>${r ? esc(usd(r.p)) : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    </details>
     <details><summary>All prices from ${esc(when(last.checked))} ET</summary>
       <div class="groups">${Object.entries(last.groups || {}).sort((a, b) => a[1] - b[1]).map(([k, v]) => `<span>${esc(k)} from <b>${esc(usd(v))}</b></span>`).join("")}</div>
       <div class="scroll"><table><thead><tr><th>Car type</th>${cos.map(c => { const [co, br] = c.split("|"); return `<th>${esc(co)}${br ? `<br>${esc(br.split(",")[0])}` : ""}</th>`; }).join("")}</tr></thead><tbody>${rows}</tbody></table></div>
@@ -324,12 +338,13 @@ $("addForm").addEventListener("submit", async ev => {
   if (!/^[A-Z]{3}$/.test(loc) && !isZip(loc)) return say("Enter a 3-letter airport code like EWR or a 5-digit zip code like 07666.");
   if (drop && !/^[A-Z]{3}$/.test(drop) && !isZip(drop)) return say("Return to: leave it empty, or enter an airport code or a zip code.");
   const id = `${loc.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${pd}-${Math.random().toString(36).slice(2, 6)}`;
-  const trip = {id, name: `${drop && drop !== loc ? `${loc} to ${drop}` : loc}${isZip(loc) ? " area" : ""}, ${shortDay(pd)} to ${shortDay(dd)}`, location: loc, dropoff_location: drop === loc ? "" : drop,
-    pickup_date: pd, pickup_time: pt, dropoff_date: dd, dropoff_time: dt, custom_type: $("fCustom").value, alert_below: alertVal ? Math.round(+alertVal) : null};
+  const trip = {id, location: loc, dropoff_location: drop === loc ? "" : drop,
+    pickup_date: pd, pickup_time: pt, dropoff_date: dd, dropoff_time: dt, custom_type: $("fCustom").value, alert_type: $("fAlertType").value, alert_below: alertVal ? Math.round(+alertVal) : null};
+  trip.name = tripTitle(trip);
   busy = true; $("btnSave").disabled = true; $("addMsg").className = "msg"; $("addMsg").textContent = "Saving…";
   try {
     await saveTrips(list => [...list, trip], `Add rental search ${trip.name}`);
-    $("addForm").reset(); for (const s of ["fPT", "fDT"]) $(s).value = "09:00 AM";
+    $("addForm").reset(); for (const s of ["fPT", "fDT"]) $(s).value = "09:00 AM"; $("fAlertType").value = "";
     $("addPanel").hidden = true; render();
   } catch (e) {
     say(e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker. Edit the Flight Fares page token on GitHub and set Contents to Read and write." : "Couldn't save. Check your connection and try again.");
@@ -338,7 +353,24 @@ $("addForm").addEventListener("submit", async ev => {
 
 $("trips").addEventListener("click", async ev => {
   const stop = ev.target.closest("[data-stop]"), yes = ev.target.closest("[data-yes]"), no = ev.target.closest("[data-no]");
-  if (stop) {
+  const edit = ev.target.closest("[data-edit]"), esave = ev.target.closest("[data-esave]"), ecancel = ev.target.closest("[data-ecancel]");
+  if (edit) {
+    const i = edit.dataset.edit, t = trips.doc.trips[+i];
+    document.querySelector(`[data-editbox="${i}"]`).innerHTML = `<div class="editbox">
+      <label>Alert on <select data-etype>${alertOpts(t.alert_type || "")}</select></label>
+      <label>Email me at or under ($ total, empty for no alert) <input type="number" min="1" step="1" data-eamt value="${t.alert_below ?? ""}" placeholder="none"></label>
+      <button class="primary" data-esave="${i}">Save alert</button><button data-ecancel="${i}">Cancel</button>
+      <span class="msg" data-emsg></span></div>`;
+  } else if (ecancel) document.querySelector(`[data-editbox="${ecancel.dataset.ecancel}"]`).innerHTML = "";
+  else if (esave && !busy) {
+    const box = esave.closest(".editbox"), t = trips.doc.trips[+esave.dataset.esave];
+    const type = box.querySelector("[data-etype]").value, amt = box.querySelector("[data-eamt]").value.trim(), msg = box.querySelector("[data-emsg]");
+    if (amt && !(+amt > 0)) { msg.className = "msg bad"; msg.textContent = "Leave it empty or enter a dollar amount."; return; }
+    busy = true; esave.disabled = true; msg.className = "msg"; msg.textContent = "Saving…";
+    try { await saveTrips(list => list.map(x => x.id === t.id ? {...x, alert_type: type, alert_below: amt ? Math.round(+amt) : null} : x), `Change alert for ${tripTitle(t)}`); render(); }
+    catch (e) { msg.className = "msg bad"; msg.textContent = e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker." : "Couldn't save. Try again."; }
+    finally { busy = false; esave.disabled = false; }
+  } else if (stop) {
     const i = stop.dataset.stop;
     stop.parentElement.innerHTML = `<span class="confirm">Stop tracking this search? <button class="danger" data-yes="${i}">Stop it</button><button data-no="${i}">Keep it</button></span>`;
   } else if (no) render();
