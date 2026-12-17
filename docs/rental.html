@@ -278,16 +278,16 @@ function tripHtml(t, i) {
     const d = b.p - a.p;
     return d === 0 ? `<small class="muted">Same as ${esc(dayOf(prev.checked))}</small>` : `<small class="${d < 0 ? "down" : "up"}">${d < 0 ? "Down" : "Up"} ${esc(usd(Math.abs(d)))} since ${esc(dayOf(prev.checked))}</small>`;
   };
+  // Alerts sit inside the box of the same car type, so the boxes stay on one line.
+  const alerts = alertsOf(t), used = new Set();
+  const alertLine = (a, r) => !r ? `<small class="muted">Alert under ${esc(usd(a.below))}</small>` : r.p < a.below ? `<small class="down">Alert under ${esc(usd(a.below))}: reached</small>` : `<small class="muted">Alert under ${esc(usd(a.below))}</small>`;
   const figs = series(t).map(sr => {
     const r = lowest(last, sr.type);
-    return {c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type)};
+    const mine = alerts.filter(a => alertType(a.type) === sr.type); mine.forEach(a => used.add(a));
+    return {c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type) + mine.map(a => alertLine(a, r)).join("")};
   });
-  const alerts = alertsOf(t);
-  if (!alerts.length) figs.push({c: "var(--gold)", v: "Not set", l: "Price alert", d: ""});
-  for (const a of alerts) {
-    const r = lowest(last, alertType(a.type));
-    figs.push({c: "var(--gold)", v: `Under ${usd(a.below)}`, l: `Alert: ${typeName(a.type)}`, d: !r ? `<small class="muted">Not offered now</small>` : r.p < a.below ? `<small class="down">Reached (${esc(usd(r.p))})</small>` : `<small class="muted">Now ${esc(usd(r.p))}</small>`});
-  }
+  const rest = alerts.filter(a => !used.has(a));
+  if (rest.length) figs.push({c: "var(--gold)", v: "Alerts", l: "", d: rest.map(a => { const r = lowest(last, alertType(a.type)); return `<small class="${r && r.p < a.below ? "down" : "muted"}">${esc(typeName(a.type))} under ${esc(usd(a.below))}${r ? `: now ${esc(usd(r.p))}` : ": not offered"}</small>`; }).join("")});
   const colOf = r => r.co + (r.branch ? "|" + r.branch : "");
   const cos = [...new Set((last.prices || []).map(colOf))].sort();
   const types = [...new Set((last.prices || []).map(r => r.type))];
