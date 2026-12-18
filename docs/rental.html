@@ -325,8 +325,8 @@ function tripHtml(t, i) {
   }).join("");
   return `<div class="trip">${head}
     <div class="figs">${figs.map(f => `<div class="fig" style="--c:${f.c}"><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
-    ${checks.length > 1 ? `<svg class="chart" data-trip="${i}" role="img" aria-label="Prices by day"></svg>
-      <div class="legend">${series(t).map(sr => `<span><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div>` : ""}
+    ${checks.length > 1 ? `<details><summary>Price chart</summary><svg class="chart" data-trip="${i}" role="img" aria-label="Prices by day"></svg>
+      <div class="legend">${series(t).map(sr => `<span><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div></details>` : ""}
     <details><summary>Price history (${checks.length} check${checks.length === 1 ? "" : "s"})</summary>
       ${checks.length < 2 ? `<p class="muted small" style="margin:6px 0">The chart starts after the second check.</p>` : ""}
       <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${series(t).map(sr => `<th>${esc(sr.k)}</th>`).join("")}</tr></thead><tbody>${checks.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${series(t).map(sr => { const r = lowest(c, sr.type); return `<td>${r ? esc(usd(r.p)) : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
