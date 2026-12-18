@@ -82,7 +82,7 @@ td.best{font-weight:700;color:var(--down)}
   <header>
     <div>
       <h1>Rental Cars</h1>
-      <div class="muted small">Costco Travel prices, checked every morning at 7:40. Totals include taxes and fees. <a href="./">Flight fares</a></div>
+      <div class="muted small">Costco Travel prices, checked at 7:40 AM and 7:40 PM. Totals include taxes and fees. <a href="./">Flight fares</a></div>
     </div>
     <div class="actions">
       <button class="primary" id="btnAdd" hidden>+ Add a search</button>
@@ -144,6 +144,7 @@ td.best{font-weight:700;color:var(--down)}
 </main>
 
 <script src="common.js?v=1"></script>
+<script src="rental-share.js?v=1"></script>
 <script>
 {
 const OWNER = "israelshenker", REPO = "rental-car-tracker";
@@ -167,6 +168,29 @@ async function gh(path, opts = {}) {
   const res = await fetch(API + path, {cache: "no-store", ...opts, headers});
   if (!res.ok) { const e = new Error(`GitHub error ${res.status}`); e.status = res.status; try { e.detail = (await res.json()).message; } catch {} throw e; }
   return res;
+}
+// The Flight fares repo (public, GitHub Pages) holds the locked copies of shared searches: docs/r/<id>.json.
+const FF_API = "https://api.github.com/repos/israelshenker/flight-fares";
+async function ghFF(path, opts = {}) {
+  const headers = {Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, ...(opts.headers || {})};
+  const res = await fetch(FF_API + path, {cache: "no-store", ...opts, headers});
+  if (!res.ok && !(opts.ok404 && res.status === 404)) { const e = new Error(`GitHub error ${res.status}`); e.status = res.status; throw e; }
+  return res;
+}
+const shareUrl = t => new URL(`rental-trip.html#${t.share.token}`, location.href.split("#")[0]).href;
+// Writes (or with remove, deletes) the locked copy of one search for its share link.
+async function publishShare(t, share, remove) {
+  const path = `/contents/docs/r/${share.id}.json`;
+  const cur = await ghFF(path, {ok404: true});
+  const sha = cur.status === 404 ? null : (await cur.json()).sha;
+  if (remove) {
+    if (sha) await ghFF(path, {method: "DELETE", headers: {"Content-Type": "application/json"}, body: JSON.stringify({message: "Stop sharing a rental search", sha})});
+    return;
+  }
+  const {key} = await rentalIds(share.token);
+  const box = await rentalSeal(rentalSnap(t, prices.searches?.[t.id]?.checks || []), key);
+  await ghFF(path, {method: "PUT", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({message: "Update a shared rental search", ...(sha ? {sha} : {}), content: b64enc(JSON.stringify(box) + "\n")})});
 }
 async function readJson(path) {
   try {
@@ -271,6 +295,8 @@ function tripHtml(t, i) {
   const head = `<div class="top"><div><h3>${esc(tripTitle(t))}</h3>
     <div class="muted small">${esc(where)} · pick up ${esc(niceDate(t.pickup_date))} ${esc(niceTime(t.pickup_time))} · return ${esc(niceDate(t.dropoff_date))} ${esc(niceTime(t.dropoff_time))}</div>${t.flight ? `<div class="small"><b>Flight:</b> ${esc(t.flight)}</div>` : ""}</div>
     <div class="btns" data-confirm-box="${i}"><button data-edit="${i}">Edit flight and alerts</button><button class="stop" data-stop="${i}">Stop tracking</button></div></div>
+    ${t.share ? `<div class="small sharelink" style="margin-top:8px"><span class="muted">Family link:</span> <a href="${esc(shareUrl(t))}" target="_blank" rel="noopener">Open</a> · <button class="link" data-copyshare="${i}">Copy link</button> · <button class="link" data-unshare="${i}">Stop sharing</button></div>`
+      : `<div class="small" style="margin-top:8px"><button class="link" data-share="${i}">Share with a link</button> <span class="muted">(read-only page for family and friends)</span></div>`}
     <div data-editbox="${i}"></div>`;
   if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. Message Claude to check it now, or the 7:40 AM check will price it.</p></div>`;
   const delta = type => {
@@ -391,6 +417,29 @@ $("trips").addEventListener("click", async ev => {
   const stop = ev.target.closest("[data-stop]"), yes = ev.target.closest("[data-yes]"), no = ev.target.closest("[data-no]");
   const edit = ev.target.closest("[data-edit]"), esave = ev.target.closest("[data-esave]"), ecancel = ev.target.closest("[data-ecancel]");
   const mv = ev.target.closest("[data-move]");
+  const sh = ev.target.closest("[data-share]"), cp = ev.target.closest("[data-copyshare]"), un = ev.target.closest("[data-unshare]");
+  if (cp) {
+    const t = trips.doc.trips[+cp.dataset.copyshare];
+    navigator.clipboard?.writeText(shareUrl(t)).then(() => { cp.textContent = "Copied"; setTimeout(() => cp.textContent = "Copy link", 1500); }, () => { prompt("Copy this link:", shareUrl(t)); });
+    return;
+  }
+  if ((sh || un) && !busy) {
+    const b = sh || un, t = trips.doc.trips[+(sh ? sh.dataset.share : un.dataset.unshare)];
+    busy = true; b.disabled = true; b.textContent = sh ? "Making the link…" : "Stopping…";
+    try {
+      if (sh) {
+        const token = await rentalNewToken(), {id} = await rentalIds(token), share = {token, id};
+        await publishShare(t, share);
+        await saveTrips(list => list.map(x => x.id === t.id ? {...x, share} : x), `Share ${tripTitle(t)}`);
+      } else {
+        await publishShare(t, t.share, true);
+        await saveTrips(list => list.map(x => { if (x.id !== t.id) return x; const {share, ...rest} = x; return rest; }), `Stop sharing ${tripTitle(t)}`);
+      }
+      render();
+    } catch (e) { b.textContent = e.status === 403 || e.status === 404 ? "Your key can't write to the Flight fares repo" : "Couldn't save, try again"; }
+    finally { busy = false; }
+    return;
+  }
   if (mv && !busy) {
     // Move a reached alert down to the latest price, so the next email comes only if it drops below that.
     const t = trips.doc.trips[+mv.dataset.move], k = +mv.dataset.aidx, to = +mv.dataset.to;
@@ -423,7 +472,10 @@ $("trips").addEventListener("click", async ev => {
     if (al.error) { msg.className = "msg bad"; msg.textContent = al.error; return; }
     busy = true; esave.disabled = true; msg.className = "msg"; msg.textContent = "Saving…";
     const fl = box.querySelector("[data-eflight]").value.trim();
-    try { await saveTrips(list => list.map(x => x.id === t.id ? (({alert_type, alert_below, ...rest}) => ({...rest, flight: fl, alerts: al.alerts}))(x) : x), `Change flight and alerts for ${tripTitle(t)}`); render(); }
+    try { await saveTrips(list => list.map(x => x.id === t.id ? (({alert_type, alert_below, ...rest}) => ({...rest, flight: fl, alerts: al.alerts}))(x) : x), `Change flight and alerts for ${tripTitle(t)}`);
+      const nt = trips.doc.trips.find(x => x.id === t.id);
+      if (nt?.share) await publishShare(nt, nt.share).catch(() => {});  // the shared page shows the flight
+      render(); }
     catch (e) { msg.className = "msg bad"; msg.textContent = e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker." : "Couldn't save. Try again."; }
     finally { busy = false; esave.disabled = false; }
   } else if (stop) {
@@ -433,7 +485,9 @@ $("trips").addEventListener("click", async ev => {
   else if (yes && !busy) {
     const t = trips.doc.trips[+yes.dataset.yes];
     busy = true; yes.disabled = true; yes.textContent = "Stopping…";
-    try { await saveTrips(list => list.filter(x => x.id !== t.id), `Stop rental search ${t.name}`); render(); }
+    try {
+      if (t.share) await publishShare(t, t.share, true).catch(() => {});
+      await saveTrips(list => list.filter(x => x.id !== t.id), `Stop rental search ${t.name}`); render(); }
     catch { setStatus("bad", "Couldn't save the change. Reload and try again."); }
     finally { busy = false; }
   }

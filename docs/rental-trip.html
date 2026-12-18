@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
+<title>Rental car prices</title>
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1c1c1e;--muted:#6b6b70;--line:#e4e2dc;--up:#b42318;--down:#067647;--accent:#2754c5;--accent-ink:#fff;--soft:#eef2fc;--warn-bg:#fff6e5;--warn-ink:#8a4b00;--suv:#c2410c;--van:#0e9384;--prem:#7a5af8;--cust:#db2777;--gold:#b7791f}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1c1c1f;--ink:#f2f2f3;--muted:#9a9aa1;--line:#2c2c31;--up:#f97066;--down:#47cd89;--accent:#8ea8ff;--accent-ink:#10131c;--soft:#23283a;--warn-bg:#3a2a10;--warn-ink:#ffcf85;--suv:#fb923c;--van:#2ed3b7;--prem:#a48afb;--cust:#f472b6;--gold:#e8b339}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(24px + env(safe-area-inset-top)) 16px 60px}
+main{max-width:860px;margin:0 auto}
+h1{font-size:26px;margin:0;letter-spacing:-.01em}
+h2{font-size:17px;margin:0 0 10px}
+h3{font-size:16px;margin:0}
+a{color:var(--accent)}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{font:inherit;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:7px 14px;cursor:pointer;min-height:36px}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+button.link{border:0;background:none;color:var(--accent);padding:0;min-height:0}
+button.stop{font-size:13px;padding:3px 10px;color:var(--muted)}
+button.stop:hover,button.danger{color:var(--up);border-color:var(--up)}
+button:disabled{opacity:.5;cursor:default}
+.status{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--down);flex:none}
+.dot.busy{background:var(--accent);animation:pulse 1.2s infinite}
+.dot.bad{background:var(--up)}
+@keyframes pulse{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.dot.busy{animation:none}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:12px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input,select{font:inherit;font-size:16px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);max-width:100%}
+input.code{width:150px}
+input[type=number]{width:120px}
+ol.steps{margin:6px 0 12px;padding-left:22px}
+ol.steps li{margin:3px 0}
+.msg{font-size:14px;margin-top:6px}
+.msg.bad{color:var(--up)}
+.trip{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
+.trip .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0 6px}
+.fig{border-left:5px solid var(--c);padding:2px 10px}
+.fig b{display:block;font-size:26px;line-height:1.15}
+.fig span{font-size:13px;color:var(--muted)}
+.fig small{display:block;font-size:13px;font-weight:600}
+.down{color:var(--down)}.up{color:var(--up)}
+.chart{width:100%;height:170px;display:block;margin-top:6px}
+.chart text{fill:var(--muted);font-size:12px}
+.legend{display:flex;gap:14px;font-size:13px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:5px}
+details{margin-top:8px}
+.hist td,.hist th{white-space:nowrap}
+.editbox{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:10px 0 4px;padding:10px;border:1px solid var(--line);border-radius:10px}
+.editbox label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.arow{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
+.arow label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.arow input{width:120px}
+summary{cursor:pointer;color:var(--accent);font-size:14px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:8px}
+th,td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-size:12px;color:var(--muted);font-weight:600}
+td.best{font-weight:700;color:var(--down)}
+.groups{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 0}
+.groups span{background:var(--soft);border-radius:999px;padding:3px 10px;font-size:13px}
+.confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px}
+.empty{text-align:center;padding:28px 16px}
+</style>
+</head>
+<body>
+<main>
+  <header><div><h1 id="title">Rental car prices</h1>
+    <div class="muted small">Costco Travel prices, checked twice a day. Totals include taxes and fees.</div></div></header>
+  <div id="app"><div class="status"><span class="dot busy"></span><span>Loading…</span></div></div>
+  <p class="muted small">Prices from <a href="https://www.costcotravel.com/Rental-Cars" target="_blank" rel="noopener">Costco Travel</a> can change. Booking needs a Costco membership. This page is read-only.</p>
+</main>
+<script src="common.js?v=1"></script>
+<script src="rental-share.js?v=1"></script>
+<script>
+{
+// The repo this page is published from (https://<owner>.github.io/<repo>/).
+const REPO_PATH = location.hostname.endsWith(".github.io")
+  ? `${location.hostname.split(".")[0]}/${location.pathname.split("/")[1]}` : "israelshenker/flight-fares";
+const usd = n => "$" + Math.round(n).toLocaleString("en-US");
+const isZip = loc => /^\d{5}$/.test(loc || "");
+const shortDay = iso => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("en-US", {month: "short", day: "numeric"}); };
+const niceTime = t => t === "Noon" || t === "Midnight" ? t : t.replace(/^0/, "").replace(":00", "");
+const dayOf = s => new Date(s).toLocaleDateString("en-US", {month: "short", day: "numeric", timeZone: "America/New_York"});
+const COLORS = ["var(--accent)", "var(--suv)", "var(--van)", "var(--prem)", "var(--cust)"];
+
+async function fetchBox(id) {
+  const file = `docs/r/${encodeURIComponent(id)}.json`;
+  try {
+    const sha = (await (await fetch(`https://api.github.com/repos/${REPO_PATH}/commits/main`, {cache: "no-store", headers: {Accept: "application/vnd.github.sha"}})).text()).trim();
+    if (/^[0-9a-f]{40}$/.test(sha)) {
+      const res = await fetch(`https://raw.githubusercontent.com/${REPO_PATH}/${sha}/${file}`, {cache: "no-store"});
+      if (res.status === 404) return null;
+      if (res.ok) return await res.json();
+    }
+  } catch {}
+  const res = await fetch(`r/${encodeURIComponent(id)}.json?${Date.now()}`, {cache: "no-store"});
+  if (res.status === 404) return null;
+  return await res.json();
+}
+const fail = text => { $("app").innerHTML = `<div class="panel empty"><p>${esc(text)}</p></div>`; };
+
+async function load() {
+  const token = location.hash.slice(1);
+  if (!token) return fail("This link is incomplete. Ask for the link again.");
+  const {id, key} = await rentalIds(token);
+  let box;
+  try { box = await fetchBox(id); if (!box) return fail("This search isn't shared anymore, or the link was replaced with a new one."); }
+  catch { return fail("Couldn't load the prices. Check your connection and reload."); }
+  let snap;
+  try { snap = await rentalOpen(box, key); } catch { return fail("This link doesn't open this search. Ask for the link again."); }
+  render(snap);
+}
+
+function render(snap) {
+  const s = snap.search, at = l => isZip(l) ? `zip ${l}` : l;
+  const title = `${s.dropoff_location ? `${s.location} to ${s.dropoff_location}` : s.location}${isZip(s.location) ? " area" : ""}, ${shortDay(s.pickup_date)} ${niceTime(s.pickup_time)} to ${shortDay(s.dropoff_date)} ${niceTime(s.dropoff_time)}`;
+  document.title = `Rental car: ${title}`;
+  $("title").textContent = title;
+  const where = (s.dropoff_location ? `${at(s.location)} to ${at(s.dropoff_location)}` : at(s.location)) + (isZip(s.location) ? " (4 nearest branches)" : "");
+  const head = `<div class="muted small">${esc(where)} · pick up ${esc(niceDate(s.pickup_date))} ${esc(niceTime(s.pickup_time))} · return ${esc(niceDate(s.dropoff_date))} ${esc(niceTime(s.dropoff_time))}</div>${s.flight ? `<div class="small"><b>Flight:</b> ${esc(s.flight)}</div>` : ""}`;
+  const h = snap.history || [], last = h[h.length - 1], prev = h[h.length - 2];
+  if (!last) { $("app").innerHTML = `<div class="trip">${head}<p class="muted small">Not checked yet.</p></div>`; return; }
+  const figs = snap.series.map((k, j) => {
+    const r = last.low[j], q = prev?.low[j];
+    let d = "";
+    if (r && q) { const x = r.p - q.p; d = x === 0 ? `<small class="muted">Same as ${esc(dayOf(prev.checked))}</small>` : `<small class="${x < 0 ? "down" : "up"}">${x < 0 ? "Down" : "Up"} ${esc(usd(Math.abs(x)))} since ${esc(dayOf(prev.checked))}</small>`; }
+    const lab = k + (r ? ` (${r.co}${r.branch ? `, ${r.branch.split(",")[0]}` : ""}${j === 0 ? `, ${r.type.toLowerCase()}` : ""})` : "");
+    return `<div class="fig" style="--c:${COLORS[j] || "var(--accent)"}"><b>${esc(r ? usd(r.p) : "Not offered")}</b><span>${esc(lab)}</span>${d}</div>`;
+  }).join("");
+  const L = snap.last, colOf = r => r.co + (r.branch ? "|" + r.branch : "");
+  const cos = [...new Set((L?.prices || []).map(colOf))].sort(), types = [...new Set((L?.prices || []).map(r => r.type))];
+  const rows = types.map(ty => { const row = L.prices.filter(r => r.type === ty), lo = Math.min(...row.map(r => r.p));
+    return `<tr><td>${esc(ty)}</td>${cos.map(c => { const r = row.find(x => colOf(x) === c); return r ? `<td class="${r.p === lo ? "best" : ""}">${esc(usd(r.p))}</td>` : "<td>—</td>"; }).join("")}</tr>`; }).join("");
+  $("app").innerHTML = `<div class="status"><span class="dot"></span><span>Last checked ${esc(when(last.checked))} ET (${esc(ago(last.checked))}).</span></div>
+    <div class="trip">${head}<div class="figs">${figs}</div>
+    <details><summary>Price history (${h.length} check${h.length === 1 ? "" : "s"})</summary>
+      <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${snap.series.map(k => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${h.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${c.low.map(r => `<td>${r ? esc(usd(r.p)) : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>
+    ${L ? `<details><summary>All prices from ${esc(when(L.checked))} ET</summary>
+      <div class="scroll"><table><thead><tr><th>Car type</th>${cos.map(c => { const [co, br] = c.split("|"); return `<th>${esc(co)}${br ? `<br>${esc(br.split(",")[0])}` : ""}</th>`; }).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>` : ""}</div>`;
+}
+addEventListener("hashchange", load);
+load();
+}
+</script>
+</body>
+</html>
