@@ -86,7 +86,7 @@ td.best{font-weight:700;color:var(--down)}
   <header>
     <div>
       <h1>Rental Cars</h1>
-      <div class="muted small">Costco Travel prices, checked at 7:40 AM and 7:40 PM. Totals include taxes and fees. <a href="./">Flight fares</a></div>
+      <div class="muted small">Costco Travel prices, checked daily at 7:55 AM. Totals include taxes and fees. <a href="./">Flight fares</a></div>
     </div>
     <div class="actions">
       <button class="primary" id="btnAdd" hidden>+ Add a search</button>
@@ -140,7 +140,7 @@ td.best{font-weight:700;color:var(--down)}
       </div>
       <div class="msg" id="addMsg"></div>
     </form>
-    <p class="muted small" style="margin:10px 0 0">After you save, send Claude a message to check it right away. Otherwise the 7:40 AM check picks it up. Every car type is checked, signed out, on Costco Travel. Each search shows Cheapest, Intermediate SUV, Minivan, Premium SUV and your custom type.</p>
+    <p class="muted small" style="margin:10px 0 0">After you save, send Claude a message to check it right away. Otherwise a daily 7:55 AM check picks it up. Every car type is checked, signed out, on Costco Travel. Each search shows Cheapest, Intermediate SUV, Minivan, Premium SUV and your custom type.</p>
   </section>
 
   <div id="trips"></div>
@@ -304,7 +304,7 @@ function tripHtml(t, i) {
     ${t.share ? `<div class="small sharelink" style="margin-top:8px"><span class="muted">Family link:</span> <a href="${esc(shareUrl(t))}" target="_blank" rel="noopener">Open</a> · <button class="link" data-copyshare="${i}">Copy link</button> · <button class="link" data-unshare="${i}">Stop sharing</button></div>`
       : `<div class="small" style="margin-top:8px"><button class="link" data-share="${i}">Share with a link</button> <span class="muted">(read-only page for family and friends)</span></div>`}
     <div data-editbox="${i}"></div>`;
-  if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. Message Claude to check it now, or the 7:40 AM check will price it.</p></div>`;
+  if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. Message Claude to check it now, or a daily 7:55 AM check will price it.</p></div>`;
   const delta = type => {
     const a = lowest(prev, type), b = lowest(last, type);
     if (!a || !b) return "";
