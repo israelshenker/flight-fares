@@ -125,6 +125,7 @@ td.best{font-weight:700;color:var(--down)}
       </div>
       <div class="row">
         <label class="f">Custom car type to follow (optional) <select id="fCustom"></select></label>
+        <label class="f">Flight (optional) <input id="fFlight" placeholder="JetBlue 306, lands 9:08 AM" maxlength="80"></label>
       </div>
       <p class="f" style="margin:0 0 6px">Price alerts (optional): email me when a car type's price drops below an amount.</p>
       <div id="fAlerts"></div>
@@ -268,8 +269,8 @@ function tripHtml(t, i) {
   const at = l => isZip(l) ? `zip ${l}` : l;
   const where = (t.dropoff_location ? `${at(t.location)} to ${at(t.dropoff_location)}` : at(t.location)) + (isZip(t.location) ? " (4 nearest branches)" : "");
   const head = `<div class="top"><div><h3>${esc(tripTitle(t))}</h3>
-    <div class="muted small">${esc(where)} · pick up ${esc(niceDate(t.pickup_date))} ${esc(niceTime(t.pickup_time))} · return ${esc(niceDate(t.dropoff_date))} ${esc(niceTime(t.dropoff_time))}</div></div>
-    <div class="btns" data-confirm-box="${i}"><button data-edit="${i}">Edit alerts</button><button class="stop" data-stop="${i}">Stop tracking</button></div></div>
+    <div class="muted small">${esc(where)} · pick up ${esc(niceDate(t.pickup_date))} ${esc(niceTime(t.pickup_time))} · return ${esc(niceDate(t.dropoff_date))} ${esc(niceTime(t.dropoff_time))}</div>${t.flight ? `<div class="small"><b>Flight:</b> ${esc(t.flight)}</div>` : ""}</div>
+    <div class="btns" data-confirm-box="${i}"><button data-edit="${i}">Edit flight and alerts</button><button class="stop" data-stop="${i}">Stop tracking</button></div></div>
     <div data-editbox="${i}"></div>`;
   if (!last) return `<div class="trip">${head}<p class="muted small" style="margin:10px 0 0">Not checked yet. Message Claude to check it now, or the 7:40 AM check will price it.</p></div>`;
   const delta = type => {
@@ -374,7 +375,7 @@ $("addForm").addEventListener("submit", async ev => {
   if (drop && !/^[A-Z]{3}$/.test(drop) && !isZip(drop)) return say("Return to: leave it empty, or enter an airport code or a zip code.");
   const id = `${loc.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${pd}-${Math.random().toString(36).slice(2, 6)}`;
   const trip = {id, location: loc, dropoff_location: drop === loc ? "" : drop,
-    pickup_date: pd, pickup_time: pt, dropoff_date: dd, dropoff_time: dt, custom_type: $("fCustom").value, alerts: al.alerts};
+    pickup_date: pd, pickup_time: pt, dropoff_date: dd, dropoff_time: dt, custom_type: $("fCustom").value, flight: $("fFlight").value.trim(), alerts: al.alerts};
   trip.name = tripTitle(trip);
   busy = true; $("btnSave").disabled = true; $("addMsg").className = "msg"; $("addMsg").textContent = "Saving…";
   try {
@@ -409,10 +410,11 @@ $("trips").addEventListener("click", async ev => {
     const i = edit.dataset.edit, t = trips.doc.trips[+i];
     const al = alertsOf(t);
     document.querySelector(`[data-editbox="${i}"]`).innerHTML = `<div class="editbox" style="display:block">
+      <label class="f" style="margin:0 0 10px">Flight (optional) <input data-eflight value="${esc(t.flight || "")}" placeholder="JetBlue 306, lands 9:08 AM" maxlength="80"></label>
       <p class="small muted" style="margin:0 0 8px">Email me when a car type's price drops below the amount. Remove a row to drop that alert.</p>
       <div id="ea${i}">${(al.length ? al : [undefined]).map(a => alertRow(a)).join("")}</div>
       <div class="btns"><button type="button" data-addalert="ea${i}">Add another alert</button>
-      <button class="primary" data-esave="${i}">Save alerts</button><button data-ecancel="${i}">Cancel</button></div>
+      <button class="primary" data-esave="${i}">Save</button><button data-ecancel="${i}">Cancel</button></div>
       <span class="msg" data-emsg></span></div>`;
   } else if (ecancel) document.querySelector(`[data-editbox="${ecancel.dataset.ecancel}"]`).innerHTML = "";
   else if (esave && !busy) {
@@ -420,7 +422,8 @@ $("trips").addEventListener("click", async ev => {
     const al = readAlerts(box), msg = box.querySelector("[data-emsg]");
     if (al.error) { msg.className = "msg bad"; msg.textContent = al.error; return; }
     busy = true; esave.disabled = true; msg.className = "msg"; msg.textContent = "Saving…";
-    try { await saveTrips(list => list.map(x => x.id === t.id ? (({alert_type, alert_below, ...rest}) => ({...rest, alerts: al.alerts}))(x) : x), `Change alerts for ${tripTitle(t)}`); render(); }
+    const fl = box.querySelector("[data-eflight]").value.trim();
+    try { await saveTrips(list => list.map(x => x.id === t.id ? (({alert_type, alert_below, ...rest}) => ({...rest, flight: fl, alerts: al.alerts}))(x) : x), `Change flight and alerts for ${tripTitle(t)}`); render(); }
     catch (e) { msg.className = "msg bad"; msg.textContent = e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker." : "Couldn't save. Try again."; }
     finally { busy = false; esave.disabled = false; }
   } else if (stop) {
