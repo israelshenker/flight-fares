@@ -147,7 +147,7 @@ td.best{font-weight:700;color:var(--down)}
 </main>
 
 <script src="common.js?v=1"></script>
-<script src="rental-share.js?v=1"></script>
+<script src="rental-share.js?v=2"></script>
 <script>
 {
 const OWNER = "israelshenker", REPO = "rental-car-tracker";
@@ -294,7 +294,7 @@ function render() {
 }
 
 function tripHtml(t, i) {
-  const checks = (prices.searches?.[t.id]?.checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1);
+  const checks = rentalDaily(prices.searches?.[t.id]?.checks || []);
   const last = checks[checks.length - 1], prev = checks[checks.length - 2];
   const at = l => isZip(l) ? `zip ${l}` : l;
   const where = (t.dropoff_location ? `${at(t.location)} to ${at(t.dropoff_location)}` : at(t.location)) + (isZip(t.location) ? " (4 nearest branches)" : "");
@@ -334,8 +334,8 @@ function tripHtml(t, i) {
     <div class="figs">${figs.map(f => `<div class="fig${f.ser && isHidden(t.id, f.ser) ? " off" : ""}" style="--c:${f.c}"${f.ser ? ` data-ser="${esc(f.ser)}" data-strip="${i}" title="Click to show or hide on the chart"` : ""}><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
     ${checks.length > 1 ? `<details><summary>Price chart</summary><svg class="chart" data-trip="${i}" role="img" aria-label="Prices by day"></svg>
       <div class="legend">${series(t).map(sr => `<span class="${isHidden(t.id, sr.k) ? "off" : ""}" data-leg="${esc(sr.k)}"><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div></details>` : ""}
-    <details><summary>Price history (${checks.length} check${checks.length === 1 ? "" : "s"})</summary>
-      ${checks.length < 2 ? `<p class="muted small" style="margin:6px 0">The chart starts after the second check.</p>` : ""}
+    <details><summary>Price history (${checks.length} day${checks.length === 1 ? "" : "s"})</summary>
+      ${checks.length < 2 ? `<p class="muted small" style="margin:6px 0">The chart starts after the second day.</p>` : ""}
       <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${series(t).map(sr => `<th>${esc(sr.k)}</th>`).join("")}</tr></thead><tbody>${checks.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${series(t).map(sr => { const r = lowest(c, sr.type); return `<td>${r ? esc(usd(r.p)) : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
     </details>
     <details><summary>All prices from ${esc(when(last.checked))} ET</summary>
@@ -345,7 +345,7 @@ function tripHtml(t, i) {
 
 function draw(svg) {
   const t = trips.doc.trips[+svg.dataset.trip];
-  const checks = (prices.searches?.[t.id]?.checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1);
+  const checks = rentalDaily(prices.searches?.[t.id]?.checks || []);
   const W = svg.clientWidth, H = svg.clientHeight; svg.replaceChildren(); if (!W || checks.length < 2) return;
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const NS = "http://www.w3.org/2000/svg", el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };

@@ -87,7 +87,7 @@ td.best{font-weight:700;color:var(--down)}
   <div id="app"><div class="status"><span class="dot busy"></span><span>Loading…</span></div></div>
 </main>
 <script src="common.js?v=1"></script>
-<script src="rental-share.js?v=1"></script>
+<script src="rental-share.js?v=2"></script>
 <script>
 {
 // The repo this page is published from (https://<owner>.github.io/<repo>/).
@@ -150,7 +150,7 @@ function render(snap) {
     return `<tr><td>${esc(ty)}</td>${cos.map(c => { const r = row.find(x => colOf(x) === c); return r ? `<td class="${r.p === lo ? "best" : ""}">${esc(usd(r.p))}</td>` : "<td>—</td>"; }).join("")}</tr>`; }).join("");
   $("app").innerHTML = `<div class="status"><span class="dot"></span><span>Last checked ${esc(when(last.checked))} ET (${esc(ago(last.checked))}).</span></div>
     <div class="trip">${head}<div class="figs">${figs}</div>
-    <details><summary>Price history (${h.length} check${h.length === 1 ? "" : "s"})</summary>
+    <details><summary>Price history (${h.length} day${h.length === 1 ? "" : "s"})</summary>
       <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${snap.series.map(k => `<th>${esc(k)}</th>`).join("")}</tr></thead><tbody>${h.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${c.low.map(r => `<td>${r ? esc(usd(r.p)) : "—"}</td>`).join("")}</tr>`).join("")}</tbody></table></div></details>
     ${L ? `<details><summary>All prices from ${esc(when(L.checked))} ET</summary>
       <div class="scroll"><table><thead><tr><th>Car type</th>${cos.map(c => { const [co, br] = c.split("|"); return `<th>${esc(co)}${br ? `<br>${esc(br.split(",")[0])}` : ""}</th>`; }).join("")}</tr></thead><tbody>${rows}</tbody></table></div></details>` : ""}</div>`;

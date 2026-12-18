@@ -27,8 +27,14 @@
 
   // What the shared page shows: the search, its flight, the lowest price per car type at each
   // check (last 60 checks) and every price from the newest check. No alerts, no settings.
+  // One check per day (Eastern time): the latest check of each day, oldest first.
+  function rentalDaily(checks) {
+    const day = c => new Date(c.checked).toLocaleDateString("en-CA", {timeZone: "America/New_York"}), by = new Map();
+    for (const c of (checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1)) by.set(day(c), c);
+    return [...by.values()];
+  }
   function rentalSnap(t, checks) {
-    const cs = (checks || []).slice().sort((a, b) => a.checked < b.checked ? -1 : 1);
+    const cs = rentalDaily(checks);
     const ser = rentalSeries(t), last = cs[cs.length - 1];
     return {
       v: 1,
@@ -52,5 +58,5 @@
     return JSON.parse(new TextDecoder().decode(data));
   }
 
-  Object.assign(root, {rentalIds, rentalNewToken, rentalSnap, rentalSeal, rentalOpen, rentalSeries});
+  Object.assign(root, {rentalIds, rentalNewToken, rentalDaily, rentalSnap, rentalSeal, rentalOpen, rentalSeries});
 })(typeof window !== "undefined" ? window : globalThis);
