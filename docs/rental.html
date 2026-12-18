@@ -48,6 +48,10 @@ ol.steps li{margin:3px 0}
 .trip .top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-start}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:12px 0 6px}
 .fig{border-left:5px solid var(--c);padding:2px 10px}
+.fig[data-ser]{cursor:pointer;border-radius:4px}
+.fig[data-ser]:hover{background:rgba(127,127,127,.08)}
+.fig.off{border-left-style:dashed;opacity:.45}
+.legend span.off{opacity:.35;text-decoration:line-through}
 .fig b{display:block;font-size:26px;line-height:1.15}
 .fig span{font-size:13px;color:var(--muted)}
 .fig small{display:block;font-size:13px;font-weight:600}
@@ -237,6 +241,9 @@ const typeName = ty => ty === "Mini Van" ? "Minivan" : ty || "Cheapest";
 const alertType = ty => !ty || ty === "Cheapest" ? null : ty;
 const isZip = loc => /^\d{5}$/.test(loc || "");
 // Cheapest price row of one car type in a check (null type: any type).
+// Car types hidden from each search's chart (by search id), kept in this browser.
+const hiddenSer = (() => { try { return JSON.parse(localStorage.getItem("rentalChartHidden") || "{}"); } catch { return {}; } })();
+const isHidden = (id, k) => (hiddenSer[id] || []).includes(k);
 const lowest = (c, type) => (c?.prices || []).filter(r => !type || r.type === type).sort((a, b) => a.p - b.p)[0] || null;
 const brand = r => r ? r.co + (r.branch ? `, ${r.branch.split(",")[0]}` : "") : "";
 function series(t) {
@@ -312,7 +319,7 @@ function tripHtml(t, i) {
   const figs = series(t).map(sr => {
     const r = lowest(last, sr.type);
     const mine = alerts.filter(a => alertType(a.type) === sr.type); mine.forEach(a => used.add(a));
-    return {c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type) + mine.map(a => alertLine(a, r)).join("")};
+    return {ser: sr.k, c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type) + mine.map(a => alertLine(a, r)).join("")};
   });
   const rest = alerts.filter(a => !used.has(a));
   if (rest.length) figs.push({c: "var(--gold)", v: "Alerts", l: "", d: rest.map(a => { const r = lowest(last, alertType(a.type)); return `<small class="${r && r.p < a.below ? "down" : "muted"}">${esc(typeName(a.type))} under ${esc(usd(a.below))}${r ? `: now ${esc(usd(r.p))}` : ": not offered"}</small>${r && r.p < a.below ? book + move(a, r) : ""}`; }).join("")});
@@ -324,9 +331,9 @@ function tripHtml(t, i) {
     return `<tr><td>${esc(ty)}</td>${cos.map(c => { const r = row.find(x => colOf(x) === c); return r ? `<td class="${r.p === lo ? "best" : ""}">${esc(usd(r.p))}</td>` : "<td>—</td>"; }).join("")}</tr>`;
   }).join("");
   return `<div class="trip">${head}
-    <div class="figs">${figs.map(f => `<div class="fig" style="--c:${f.c}"><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
+    <div class="figs">${figs.map(f => `<div class="fig${f.ser && isHidden(t.id, f.ser) ? " off" : ""}" style="--c:${f.c}"${f.ser ? ` data-ser="${esc(f.ser)}" data-strip="${i}" title="Click to show or hide on the chart"` : ""}><b>${esc(f.v)}</b><span>${esc(f.l)}</span>${f.d}</div>`).join("")}</div>
     ${checks.length > 1 ? `<details><summary>Price chart</summary><svg class="chart" data-trip="${i}" role="img" aria-label="Prices by day"></svg>
-      <div class="legend">${series(t).map(sr => `<span><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div></details>` : ""}
+      <div class="legend">${series(t).map(sr => `<span class="${isHidden(t.id, sr.k) ? "off" : ""}" data-leg="${esc(sr.k)}"><i style="background:${sr.c}"></i>${esc(sr.k)}</span>`).join("")}</div></details>` : ""}
     <details><summary>Price history (${checks.length} check${checks.length === 1 ? "" : "s"})</summary>
       ${checks.length < 2 ? `<p class="muted small" style="margin:6px 0">The chart starts after the second check.</p>` : ""}
       <div class="scroll"><table class="hist"><thead><tr><th>Checked (ET)</th>${series(t).map(sr => `<th>${esc(sr.k)}</th>`).join("")}</tr></thead><tbody>${checks.slice().reverse().map(c => `<tr><td>${esc(when(c.checked))}</td>${series(t).map(sr => { const r = lowest(c, sr.type); return `<td>${r ? esc(usd(r.p)) : "—"}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
@@ -343,7 +350,7 @@ function draw(svg) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   const NS = "http://www.w3.org/2000/svg", el = (n, a) => { const e = document.createElementNS(NS, n); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const css = getComputedStyle(document.documentElement);
-  const lines = series(t).map(sr => [sr.k, css.getPropertyValue(sr.c.slice(4, -1)), sr.type]);
+  const lines = series(t).filter(sr => !isHidden(t.id, sr.k)).map(sr => [sr.k, css.getPropertyValue(sr.c.slice(4, -1)), sr.type]);
   const vals = checks.flatMap(c => lines.map(s => lowest(c, s[2])?.p).filter(v => v != null));
   if (!vals.length) return;
   let lo = Math.min(...vals), hi = Math.max(...vals); const pad = Math.max(15, (hi - lo) * .15); lo -= pad; hi += pad;
@@ -413,6 +420,18 @@ $("addForm").addEventListener("submit", async ev => {
 });
 
 $("trips").addEventListener("click", async ev => {
+  const fig = ev.target.closest(".fig[data-ser]");
+  if (fig && !ev.target.closest("a,button,input")) {
+    const t = trips.doc.trips[+fig.dataset.strip], k = fig.dataset.ser, list = hiddenSer[t.id] || [];
+    hiddenSer[t.id] = list.includes(k) ? list.filter(x => x !== k) : [...list, k];
+    try { localStorage.setItem("rentalChartHidden", JSON.stringify(hiddenSer)); } catch {}
+    const box = fig.closest(".trip"), off = isHidden(t.id, k);
+    fig.classList.toggle("off", off);
+    box.querySelectorAll(".legend [data-leg]").forEach(sp => { if (sp.dataset.leg === k) sp.classList.toggle("off", off); });
+    const svg = box.querySelector("svg.chart");
+    if (svg) { const det = svg.closest("details"); if (det) det.open = true; draw(svg); }
+    return;
+  }
   const stop = ev.target.closest("[data-stop]"), yes = ev.target.closest("[data-yes]"), no = ev.target.closest("[data-no]");
   const edit = ev.target.closest("[data-edit]"), esave = ev.target.closest("[data-esave]"), ecancel = ev.target.closest("[data-ecancel]");
   const mv = ev.target.closest("[data-move]");
