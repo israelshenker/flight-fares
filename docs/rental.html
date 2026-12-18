@@ -281,14 +281,15 @@ function tripHtml(t, i) {
   // Alerts sit inside the box of the same car type, so the boxes stay on one line.
   const alerts = alertsOf(t), used = new Set();
   const book = `<small><a href="https://www.costcotravel.com/Rental-Cars" target="_blank" rel="noopener">Book on Costco</a></small>`;
-  const alertLine = (a, r) => !r ? `<small class="muted">Alert under ${esc(usd(a.below))}</small>` : r.p < a.below ? `<small class="down">Alert under ${esc(usd(a.below))}: reached</small>${book}` : `<small class="muted">Alert under ${esc(usd(a.below))}</small>`;
+  const move = (a, r) => `<small><button class="link" data-move="${i}" data-aidx="${alerts.indexOf(a)}" data-to="${r.p}">Move alert to ${esc(usd(r.p))}</button></small>`;
+  const alertLine = (a, r) => !r ? `<small class="muted">Alert under ${esc(usd(a.below))}</small>` : r.p < a.below ? `<small class="down">Alert under ${esc(usd(a.below))}: reached</small>${book}${move(a, r)}` : `<small class="muted">Alert under ${esc(usd(a.below))}</small>`;
   const figs = series(t).map(sr => {
     const r = lowest(last, sr.type);
     const mine = alerts.filter(a => alertType(a.type) === sr.type); mine.forEach(a => used.add(a));
     return {c: sr.c, v: r ? usd(r.p) : "Not offered", l: sr.k + (r ? ` (${brand(r)}${sr.type ? "" : `, ${r.type.toLowerCase()}`})` : ""), d: delta(sr.type) + mine.map(a => alertLine(a, r)).join("")};
   });
   const rest = alerts.filter(a => !used.has(a));
-  if (rest.length) figs.push({c: "var(--gold)", v: "Alerts", l: "", d: rest.map(a => { const r = lowest(last, alertType(a.type)); return `<small class="${r && r.p < a.below ? "down" : "muted"}">${esc(typeName(a.type))} under ${esc(usd(a.below))}${r ? `: now ${esc(usd(r.p))}` : ": not offered"}</small>${r && r.p < a.below ? book : ""}`; }).join("")});
+  if (rest.length) figs.push({c: "var(--gold)", v: "Alerts", l: "", d: rest.map(a => { const r = lowest(last, alertType(a.type)); return `<small class="${r && r.p < a.below ? "down" : "muted"}">${esc(typeName(a.type))} under ${esc(usd(a.below))}${r ? `: now ${esc(usd(r.p))}` : ": not offered"}</small>${r && r.p < a.below ? book + move(a, r) : ""}`; }).join("")});
   const colOf = r => r.co + (r.branch ? "|" + r.branch : "");
   const cos = [...new Set((last.prices || []).map(colOf))].sort();
   const types = [...new Set((last.prices || []).map(r => r.type))];
@@ -388,6 +389,22 @@ $("addForm").addEventListener("submit", async ev => {
 $("trips").addEventListener("click", async ev => {
   const stop = ev.target.closest("[data-stop]"), yes = ev.target.closest("[data-yes]"), no = ev.target.closest("[data-no]");
   const edit = ev.target.closest("[data-edit]"), esave = ev.target.closest("[data-esave]"), ecancel = ev.target.closest("[data-ecancel]");
+  const mv = ev.target.closest("[data-move]");
+  if (mv && !busy) {
+    // Move a reached alert down to the latest price, so the next email comes only if it drops below that.
+    const t = trips.doc.trips[+mv.dataset.move], k = +mv.dataset.aidx, to = +mv.dataset.to;
+    busy = true; mv.disabled = true; mv.textContent = "Saving…";
+    try {
+      await saveTrips(list => list.map(x => {
+        if (x.id !== t.id) return x;
+        const {alert_type, alert_below, ...rest} = x;
+        return {...rest, alerts: alertsOf(x).map((a, j) => j === k ? {...a, below: to} : a)};
+      }), `Move alert for ${tripTitle(t)} to ${usd(to)}`);
+      render();
+    } catch (e) { mv.textContent = e.status === 403 || e.status === 404 ? "Your key can only read rental-car-tracker" : "Couldn't save, try again"; }
+    finally { busy = false; }
+    return;
+  }
   if (edit) {
     const i = edit.dataset.edit, t = trips.doc.trips[+i];
     const al = alertsOf(t);
