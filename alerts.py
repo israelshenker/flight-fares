@@ -196,16 +196,13 @@ def others(group, names):
 # ---- order --------------------------------------------------------------------------
 
 def instant_order(groups):
-    return sorted(groups, key=lambda g: (REASON_ORDER[g[0]["reason"]], -((g[0].get("was") or g[0]["price"]) - g[0]["price"])))
-
-
-def drop_size(group):
-    return max((x["was"] - x["price"]) if x.get("was") else 0 for x in group)
+    """Cheapest first (user's choice)."""
+    return sorted(groups, key=lambda g: (g[0]["price"], REASON_ORDER[g[0]["reason"]]))
 
 
 def sections(items, trips):
     """Summary layout: [(trip name or "", [(direction or "", date, [groups])])]. Trips in the page's
-    order, going before returning, then by date, best drops first; flights in no trip last, by date."""
+    order, going before returning, then by date, cheapest first (user's choice); flights in no trip last, by date."""
     out = []
     for name in [t for t in trips if any(x["trip"] == t for x in items)] + [""]:
         mine = [x for x in items if x["trip"] == name]
@@ -216,7 +213,7 @@ def sections(items, trips):
         for way, dep in sorted({(not x["going"] if name else False, x["dep"]) for x in mine}):
             here = [x for x in mine if x["dep"] == dep and (not name or x["going"] != way)]
             label = "" if not two_ways else "Returning" if way else "Going"
-            parts.append((label, dep, sorted(cluster(here), key=lambda g: -drop_size(g))))
+            parts.append((label, dep, cluster(here)))
         out.append((name, parts))
     return out
 
@@ -245,7 +242,9 @@ def up_line(g, names):
 
 
 def up_groups(ups):
-    return sorted(cluster(ups), key=lambda g: g[0]["was"] - g[0]["price"])
+    """(the biggest increases, cheapest first; how many smaller ones are left out)"""
+    gs = sorted(cluster(ups), key=lambda g: g[0]["was"] - g[0]["price"])
+    return sorted(gs[:UPS_SHOWN], key=lambda g: g[0]["price"]), max(0, len(gs) - UPS_SHOWN)
 
 
 def lines_summary(drops, ups, trips, names, since, repeats):
@@ -263,11 +262,11 @@ def lines_summary(drops, ups, trips, names, since, repeats):
                     story + "." if story else "", others(g, names), *it["notes"]) if x))
         out.append("")
     if ups:
-        gs = up_groups(ups)
+        gs, left = up_groups(ups)
         out.append("PRICES THAT WENT UP")
-        out += ["  " + up_line(g, names) for g in gs[:UPS_SHOWN]]
-        if len(gs) > UPS_SHOWN:
-            out.append(f"  and {len(gs) - UPS_SHOWN} smaller increases")
+        out += ["  " + up_line(g, names) for g in gs]
+        if left:
+            out.append(f"  and {left} smaller increases")
         out.append("")
     if repeats:
         out.append(repeat_note(repeats))
@@ -368,10 +367,10 @@ def html_summary(drops, ups, trips, names, since, repeats, page, review):
                             + _small(links, "margin-top:4px") + "</div>")
         body.append(_card("".join(rows)))
     if ups:
-        gs = up_groups(ups)
-        rows = "".join(_small(e(up_line(g, names)), "margin-top:5px") for g in gs[:UPS_SHOWN])
-        if len(gs) > UPS_SHOWN:
-            rows += _small(f"and {len(gs) - UPS_SHOWN} smaller increases", "margin-top:5px")
+        gs, left = up_groups(ups)
+        rows = "".join(_small(e(up_line(g, names)), "margin-top:5px") for g in gs)
+        if left:
+            rows += _small(f"and {left} smaller increases", "margin-top:5px")
         body.append(_card(f'<div style="font-size:15px;font-weight:600">Prices that went up</div>{rows}'))
     foot = (e(repeat_note(repeats)) + "<br>" if repeats else "") + \
         f'Prices are per person. <a href="{e(review, True)}" style="color:{BLUE}">Review alerts</a> · <a href="{e(page, True)}" style="color:{BLUE}">All fares</a>'
@@ -382,7 +381,7 @@ def summary_subject(drops, ups, names):
     if not drops:
         n = len(ups)
         return f"Fare summary: no drops, {n} increase{'s' if n > 1 else ''}"
-    best = max(drops, key=lambda x: (x["was"] - x["price"]) if x.get("was") else 0)
+    best = min(drops, key=lambda x: x["price"])
     more = len(drops) - 1
     fell = f", down ${best['was'] - best['price']}" if best.get("was") else ""
     return (f"Fare summary: {route([best], names, True)} is ${best['price']}{' with 1 stop' if best['fare'] == '1 stop' else ''}{fell}"
