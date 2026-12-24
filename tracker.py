@@ -83,6 +83,7 @@ SKIP_MAX_SEARCHES = 200  # per run; anything left goes first next run
 ONESTOP_EVERY = timedelta(hours=5, minutes=50)  # about every 6 hours (a try counts, even a refused one)
 ONESTOP_KEEP = timedelta(hours=24)      # an older 1-stop fare is dropped, not shown as current
 ONESTOP_MAX_SEARCHES = 60               # per run
+MAX_LAYOVER_MINUTES = 6 * 60             # longer waits are hidden (user's choice)
 MIN_LAYOVER_MINUTES = 45                # tighter connections aren't realistic options
 SKIP_SPLIT_UP_TO = 200  # dollars; see hidden_search
 NORTH = {"JFK", "LGA", "EWR", "HPN", "ACY", "PHL", "TTN", "SWF", "ISP", "BOS"}
@@ -630,7 +631,7 @@ def onestop_search(cfg, latest, fares, errors, started, adults, stamp):
                 if not in_window(opt, legs[0][2], legs[0][3]):
                     continue
                 wait = layover_minutes(t)
-                if wait is None or wait < MIN_LAYOVER_MINUTES:
+                if wait is None or not MIN_LAYOVER_MINUTES <= wait <= MAX_LAYOVER_MINUTES:
                     continue
                 if best is None or t["price"] < best["price"]:
                     best = {"price": t["price"], "airline": t["airline"], "departs": legs[0][2],
@@ -1241,6 +1242,8 @@ def entry(stamp, f, prev=None):
             e[k] = f.get(k) or prev[k]
     if e.get("onestop") and datetime.fromisoformat(stamp) - datetime.fromisoformat(e.get("onestop_checked_at") or "2000-01-01T00:00:00+00:00") > ONESTOP_KEEP:
         del e["onestop"]
+    if (e.get("onestop") or {}).get("layover", 0) > MAX_LAYOVER_MINUTES:
+        del e["onestop"]  # saved before the limit
     hidden = combined_hidden(f, prev)
     if hidden:
         e["hidden"] = hidden
