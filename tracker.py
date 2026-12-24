@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import google_flights
+import alerts
 import notify
 import vault
 
@@ -310,20 +311,6 @@ def is_flagged(old, new, cfg):
 def nice_date(iso):
     d = date.fromisoformat(iso)
     return f"{d:%a %b} {d.day}"
-
-
-def describe(key):
-    """Alert line start, date first (user's order: date, route, price, change): "Thu Sep 24 · FLL-TTN (carry-on)"."""
-    o, d, dep, ret, opts = split_key(key)
-    label = options_label(opts)
-    return (f"{nice_date(dep)}" + (f", return {nice_date(ret)}" if ret else "")
-            + f" · {o}-{d}" + (f" ({label})" if label else ""))
-
-
-# ---- searching ------------------------------------------------------------
-
-class EmptyResults(Exception):
-    """Google returned no flights where there clearly should be some."""
 
 
 def per_person(itineraries, n):
@@ -723,6 +710,166 @@ def requested_keys():
     return set(box or [])
 
 
+SUMMARY_HOUR = 8  # Eastern: the first full check at or after this hour sends the day's summary
+
+
+def saved_item(it):
+    """The part of an alert line kept in data/alerts.json for the page's review list."""
+    return {k: it[k] for k in ("key", "reason", "fare", "price", "was", "target") if it.get(k) is not None}
+
+
+def options_words(opts):
+    o = parse_options(opts)
+    parts = [x for x in options_label(opts).split(", ") if not re.fullmatch(r"carry-on|\d checked bags?|\d passengers?", x)] if opts else []
+    bags = (["carry-on"] if o["carry_on"] else []) + ([f"{o['checked']} checked bag{'s' if o['checked'] > 1 else ''}"] if o["checked"] else [])
+    return ", ".join(([" and ".join(bags) + " included"] if bags else []) + ([f"{o['adults']} {'people' if o['adults'] > 1 else 'person'}"] if o["adults"] else []) + parts)
+
+
+def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
+    """(items to send now, items for the summary, the summary's {since, repeats}, one-click-booking keys).
+    Now (user's choice): a fare under the route's target, a new all-time low, a nonstop where there
+    wasn't one. Everything else waits for the summary, which compares each route with the last
+    summary, so a fare that moved and came back isn't in it. Muted routes are in neither."""
+    watches = {watch_key(w): w for w in cfg.get("watches", [])}
+    trip_names = {t["id"]: t.get("name", "") for t in cfg.get("trips", [])}
+    going = {}
+    for t in cfg.get("trips", []):
+        going[t["id"]] = trip_going([w for w in watches.values() if t["id"] in (w.get("trips") or [])], t)
+    no_skip, onestop_off = skiplagged_off_keys(cfg), onestop_off_keys(cfg)
+    stamp = now.isoformat(timespec="seconds")
+    buys = {k for k, w in watches.items() if w.get("alert_below") and w.get("book")}
+
+    def nonstop(key):
+        """The route's cheapest nonstop after this check, with its airlines, times and flights."""
+        f = fares.get(key)
+        return (min(f["airlines"].values()) if f["airlines"] else None, f) if f else ((latest.get(key) or {}).get("price"), latest.get(key) or {})
+
+    def story(key, price):
+        trail = list(trails.get(key, []))
+        if not trail or trail[-1][1] != price:
+            trail.append([stamp, price])
+        return alerts.price_story(trail, price, (latest.get(key) or {}).get("low"), now, LOCAL_TZ)
+
+    def item(key, reason, fare, price, was=None, detail="", notes=(), book=None, **more):
+        o, d, dep, ret, opts = split_key(key)
+        w = watches[key]
+        trip = next((i for i in trip_names if i in (w.get("trips") or [])), None)
+        return {"key": key, "reason": reason, "fare": fare, "price": price, "was": was, "o": o, "d": d, "dep": dep, "opts": opts,
+                "options": options_words(opts), "each": (parse_options(opts)["adults"] or adults) > 1,
+                "trip": trip_names.get(trip, ""), "going": going[trip].get(key, True) if trip else True,
+                "detail": detail, "notes": [n for n in notes if n], "book": book, "link": route_link(key),
+                "story": story(key, price) if fare == "nonstop" else None, **more}
+
+    def nonstop_facts(key, price, f):
+        """(“JetBlue, leaving 6:00 AM or 7:30 AM”, booking link of the cheapest flight)"""
+        airline = min(f["airlines"], key=f["airlines"].get) if f.get("airlines") else ""
+        times = [time_label(t) for t in (f.get("times") or {}).get(airline, [])]
+        shown = times[:3] + ([f"{len(times) - 3} other time{'s' if len(times) > 4 else ''}"] if len(times) > 3 else [])
+        best = min((x for x in f.get("flights") or [] if x.get("flight") and x["price"] == price), key=lambda x: x["departs"], default=None)
+        return (airline + (f", leaving {alerts._join(shown, 'or')}" if shown else ""),
+                book_link(key, best["flight"], adults) if best else None)
+
+    def onestop_facts(one, price):
+        return (f"{one['airline']}, leaving {time_label(one['departs'])}, with a {layover_text(one['layover'])} stop in "
+                f"{alerts.airport(one['via'], AIRPORT_NAMES)}", f"The nonstop is ${price}." if price else "")
+
+    send_now = []
+    for key, f in fares.items():
+        w, before = watches.get(key), latest.get(key)
+        if not w or w.get("muted"):
+            continue
+        price, _ = nonstop(key)
+        prev, target = (before or {}).get("price"), float(w.get("alert_below") or 0)
+        seen = (before or {}).get("last_seen_at")
+        quiet = bool(price and prev is None and (before or {}).get("last_price") and seen
+                     and now - datetime.fromisoformat(seen) < QUIET_RETURN)
+        if quiet:  # back from a short GONE: compare with its last real fare, not as a new nonstop
+            prev = before["last_price"]
+        if price:
+            low = (before or {}).get("low") or prev
+            new_low = bool(cfg.get("alert_new_low", True) and low and price < low)
+            under = bool(target and price < target and not (prev and prev < target))
+            fresh = bool(before is not None and prev is None and before.get("checked_at"))
+            if under or new_low or fresh:
+                detail, book = nonstop_facts(key, price, f)
+                send_now.append(item(key, "target" if under else "low" if new_low else "nonstop", "nonstop", price,
+                                     prev if prev != price else None, detail, book=book, target=target or None, also_low=new_low,
+                                     was_at=(seen if quiet else before.get("checked_at")) if before else None))
+        one, was = f.get("onestop"), ((before or {}).get("onestop") or {}).get("price")
+        if (target and onestop_shown(one, key, price, cfg, onestop_off) and one["price"] < target and price >= target
+                and not (was and was < target)):
+            detail, note = onestop_facts(one, price)
+            send_now.append(item(key, "target", "1 stop", one["price"], was if was != one["price"] else None, detail, [note], target=target,
+                                 was_at=(before or {}).get("onestop_checked_at")))
+
+    # ---- the summary ----
+    last = state.get("summary") or {}
+    local = now.astimezone(LOCAL_TZ)
+    last_at = datetime.fromisoformat(last["at"]) if last.get("at") else now - timedelta(hours=24)
+    if not full or local.hour < SUMMARY_HOUR or (last.get("at") and last_at.astimezone(LOCAL_TZ).date() >= local.date()):
+        return send_now, [], None, buys
+    days = (local.date() - last_at.astimezone(LOCAL_TZ).date()).days
+    since = "yesterday" if days <= 1 else nice_date(last_at.astimezone(LOCAL_TZ).date().isoformat())
+    told = {}  # what's already been sent since then: the summary is for the rest
+    for a in read_json(ALERTS, []):
+        if a.get("kind") == "now" and datetime.fromisoformat(a["at"]) > last_at:
+            for x in a.get("items", []):
+                told.setdefault((x["key"], x["fare"]), x["price"])  # newest first
+    told.update({(x["key"], x["fare"]): x["price"] for x in send_now})
+    out, prices, repeats = [], {}, 0
+    for key, w in watches.items():
+        entry_, f = latest.get(key), fares.get(key) or {}
+        price, facts = nonstop(key)
+        one = f["onestop"] if "onestop" in f else (entry_ or {}).get("onestop")
+        one = one if onestop_shown(one, key, price, cfg, onestop_off) else None
+        skip = combined_hidden(f, entry_)
+        skip = skip if cfg.get("skiplagged", True) and skip_shown(skip, key, price, cfg, no_skip) else None
+        known = price or (entry_ or {}).get("last_price")  # a route that's gone for now keeps its last fare
+        prices[key] = [known, one and one["price"], skip and skip["price"]]
+        if w.get("muted") or not entry_ and key not in fares:
+            continue
+        trail = trails.get(key, [])
+        if last.get("prices") is None:  # the first summary: compare with a day ago in the change log
+            old = [next((p for at, p in reversed(trail) if datetime.fromisoformat(at) <= last_at), None), None, None]
+        elif key in last["prices"]:
+            old = last["prices"][key]
+        else:
+            continue  # added since the last summary: nothing to compare with
+        moved = lambda a, b: bool(a and b and a != b and is_flagged(a, b, cfg))
+        already = told.get((key, "nonstop")) == price
+        lines = []
+        if moved(old[0], price) and not already:
+            detail, book = nonstop_facts(key, price, facts)
+            dip = min((p for at, p in trail if p and datetime.fromisoformat(at) > last_at), default=None)
+            at = next((at for at, p in trail if p == dip and datetime.fromisoformat(at) > last_at), None)
+            when = at and datetime.fromisoformat(at).astimezone(LOCAL_TZ)
+            note = f"It was briefly ${dip} around {when.hour % 12 or 12} {'AM' if when.hour < 12 else 'PM'} on {when:%b} {when.day}." if dip and dip <= .9 * price else ""
+            lines.append(item(key, "drop" if price < old[0] else "up", "nonstop", price, old[0], detail, [note], book))
+        elif moved(old[0], price):
+            repeats += 1
+        if one and moved(old[1], one["price"]) and one["price"] < old[1]:
+            if told.get((key, "1 stop")) == one["price"]:
+                repeats += 1
+            else:
+                detail, note = onestop_facts(one, price)
+                lines.append(item(key, "drop", "1 stop", one["price"], old[1], detail, [detail + ".", note]))
+        if skip and last.get("prices") is not None and (old[2] is None or (skip["price"] < old[2] and moved(old[2], skip["price"]))):
+            passport = " International ticket: passport needed." if skip.get("international") else ""
+            lines.append(item(key, "drop", "skiplagged", skip["price"], old[2], "", [
+                f"{skip['airline']}, leaving {time_label(skip['departs'])}, on a ticket to {alerts.airport(skip['final'], AIRPORT_NAMES)}; get off at {split_key(key)[1]}.{passport}",
+                f"The nonstop is ${price}." if price else ""]))
+        if not lines:
+            continue
+        # One line per route: its nonstop if that dropped, else the best other drop; the rest as notes.
+        lines.sort(key=lambda x: (x["reason"] == "up", x["fare"] != "nonstop", (x["price"] - x["was"]) if x["was"] else 0))
+        main = lines[0]
+        for x in lines[1:]:
+            main["notes"].append(f"{'With 1 stop' if x['fare'] == '1 stop' else 'Skiplagged' if x['fare'] == 'skiplagged' else 'The nonstop'}: ${x['price']}"
+                                 + (f", {alerts.change_words(x, since=since)}." if x["was"] else "."))
+        out.append(main)
+    return send_now, out, {"at": stamp, "prices": prices, "since": since, "repeats": repeats}, buys
+
+
 def search(only_new=False, travel_day=False, backup=False, everything=False, picked=False):
     """Search fares, send alerts, and write this run's results to RESULTS.
     travel_day: the 15-minute check of routes departing today (Eastern), user's request:
@@ -908,142 +1055,44 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
             if not f["bagless"]:
                 del f["bagless"]
 
-    # ---- alerts: one line per route, only for what changed ----
-    targets, book = {}, set()
-    for w in cfg.get("watches", []):
-        if w.get("alert_below"):
-            targets[watch_key(w)] = float(w["alert_below"])
-            if w.get("book"):  # "Create one-click booking": a BUY push with a Book button when it crosses
-                book.add(watch_key(w))
-    no_skip, onestop_off = skiplagged_off_keys(cfg), onestop_off_keys(cfg)
-    # Each line (email and push) starts with one word (user's request): UP, DOWN, BELOW,
-    # NEW (nonstop), SKIPLAGGED or ONE-WAYS; then date, route, price, change.
-    lines, items, counts, price_email_day = [], [], defaultdict(int), None
-    buys = []  # routes that crossed their "alert below" price: each gets its own push with a Book button
-
-    def item(key, what, tone, price, sub):
-        o, d, dep, ret, opts = split_key(key)
-        label = options_label(opts)
-        date = nice_date(dep) + (f", return {nice_date(ret)}" if ret else "")
-        items.append({"key": key, "what": what, "tone": tone, "price": price,
-                      "sub": " · ".join(x for x in (date, label, sub) if x)})
-
-    def at(times):
-        return f" at {', '.join(time_label(t) for t in times)}" if times else ""
-
-    for key, f in sorted(fares.items(), key=lambda kv: min(kv[1]["airlines"].values()) if kv[1]["airlines"] else 10**9):
-        before = latest.get(key)
-        prev = (before or {}).get("price")
-        new = min(f["airlines"].values()) if f["airlines"] else None
-        seen = (before or {}).get("last_seen_at")
-        quiet = (new and prev is None and (before or {}).get("last_price") and seen
-                 and now - datetime.fromisoformat(seen) < QUIET_RETURN)
-        if quiet:  # back from a short GONE: compare with its last real fare, not as a new nonstop
-            prev = before["last_price"]
-        link = f"\n    {route_link(key)}"
-        if new:
-            # Email: a Book link for the cheapest flight, one tap to its booking page (pushes drop it).
-            best = min((x for x in f.get("flights", []) if x.get("flight") and x["price"] == new),
-                       key=lambda x: x["departs"], default=None)
-            booking = best and book_link(key, best["flight"], adults)
-            if booking:
-                link += f"\n    Book {best['airline']} {best['flight'][:2]} {best['flight'][2:]}: {booking}"
-            cheapest = min(f["airlines"], key=f["airlines"].get)
-            detail = f"{cheapest}{at(f['times'].get(cheapest, []))}"
-            target = targets.get(key)
-            low = (before or {}).get("low") or prev
-            tags = []
-            if before is not None and prev is None and before.get("checked_at") and not quiet:
-                tags.append("NEW NONSTOP")
-                counts["new nonstop"] += 1
-            if target and new < target and not (prev and prev < target):
-                tags.append(f"BELOW ${target:g}")
-                counts["below target"] += 1
-                if key in book:
-                    buys.append((key, new, target, best))
-            if cfg.get("alert_new_low", True) and low and new < low:
-                tags.append("NEW LOW")
-                counts["new low"] += 1
-            if prev and new != prev and is_flagged(prev, new, cfg):
-                tags.append(f"{'DOWN' if new < prev else 'UP'} ${abs(new - prev)}")
-                counts["down" if new < prev else "up"] += 1
-            if tags:
-                was = f" (was ${prev})" if prev else ""
-                word = "DOWN" if prev and new < prev else "UP" if prev and new > prev else tags[0].split()[0]
-                lines.append(f"{word} {describe(key)}: ${new} · {', '.join(tags)}{was} · {detail}{link}")
-                tone = "up" if tags == [t for t in tags if t.startswith("UP")] else "down"
-                item(key, " · ".join(tags), tone, new, detail + (f" · was ${prev}" if prev else ""))
-        ow = f.get("one_ways")
-        if ow and new and ow["total"] < new:
-            before_ow = (before or {}).get("one_ways") or {}
-            if not before_ow or is_flagged(before_ow.get("total", 0), ow["total"], cfg):
-                lines.append(f"ONE-WAYS {describe(key)}: ${ow['total']} · TWO ONE-WAYS, ${new - ow['total']} under the round trip · "
-                             f"{ow['out']['airline']} out at {time_label(ow['out']['departs'])} + "
-                             f"{ow['back']['airline']} back at {time_label(ow['back']['departs'])}{link}")
-                item(key, f"TWO ONE-WAYS ${ow['total']}", "down", ow["total"],
-                     f"{ow['out']['airline']} out {time_label(ow['out']['departs'])} + {ow['back']['airline']} back "
-                     f"{time_label(ow['back']['departs'])} · ${new - ow['total']} under the round trip")
-                counts["two one-ways"] += 1
-        one = f.get("onestop")
-        if onestop_shown(one, key, new, cfg, onestop_off):
-            prior = (before or {}).get("onestop") or {}
-            # No alert the first time a connection is found (that would be every route at once);
-            # after that, the usual $/% amounts, or any time it's under the route's alert price.
-            target = targets.get(key)
-            if (one["price"] < (target or 0)) or (prior.get("price") and is_flagged(prior["price"], one["price"], cfg)):
-                was = prior.get("price")
-                word = "DOWN" if was and one["price"] < was else "UP" if was and one["price"] > was else "1-STOP"
-                moved = f"{word} ${abs(one['price'] - was)} (was ${was}) · " if was and one["price"] != was else ""
-                # Led by "1-STOP" so it can't be mistaken for a nonstop fare, then the direction.
-                lead = "1-STOP" if word == "1-STOP" else f"1-STOP {word}"
-                lines.append(f"{lead} {describe(key)}: 1 stop ${one['price']} · {moved}"
-                             f"${new - one['price']} under the nonstop · "
-                             f"{one['airline']} at {time_label(one['departs'])} via {one['via']}, "
-                             f"{layover_text(one['layover'])} layover{link}")
-                item(key, f"1 STOP ${one['price']}" + (f" · {word} ${abs(one['price'] - was)}" if moved else ""),
-                     "up" if word == "UP" else "down", one["price"],
-                     f"{one['airline']} {time_label(one['departs'])} via {one['via']} · "
-                     f"{layover_text(one['layover'])} layover · ${new - one['price']} under the nonstop"
-                     + (f" · was ${was}" if moved else ""))
-                counts["1-stop"] += 1
-        h = combined_hidden(f, before)
-        if skip_shown(h, key, new, cfg, no_skip):
-            prior = (before or {}).get("hidden") or {}
-            if not prior.get("price") or is_flagged(prior["price"], h["price"], cfg):
-                vs = f", ${new - h['price']} under the nonstop" if new else ""
-                intl = " (international ticket: passport needed)" if h.get("international") else ""
-                lines.append(f"SKIPLAGGED {describe(key)}: ${h['price']} · SKIPLAGGED{vs} · {h['airline']} at {time_label(h['departs'])}, "
-                             f"ticket to {h['final']}, get off at {split_key(key)[1]}{intl}{link}")
-                via = f" via {', '.join(h['via'])}" if h.get("via") else ""
-                item(key, f"SKIPLAGGED ${h['price']}", "skip", h["price"],
-                     f"{h['airline']} {time_label(h['departs'])} · ticket to {h['final']}{via}"
-                     + (f" · ${new - h['price']} under the nonstop" if new else "")
-                     + (" · international: passport needed" if h.get("international") else ""))
-                counts["skiplagged"] += 1
-    if lines:
-        title = "; ".join(f"{n} {what}" for what, n in counts.items())
-        alert = new_alert("prices", title, items=items)
-        alerts_out.append(alert)
-        # Emails keep a link per line; the push's "Open alert" button opens this alert on the page.
-        # Price emails for one day (Eastern) share a Gmail conversation (user's request).
-        day = local_today().isoformat()
-        price_email_day = day
-        notify.send("Flight prices: " + title, "\n".join(lines) + f"\n\nAll fares: {PAGE_URL}", click=alert_link(alert),
-                    thread=(f"prices-{day}", f"Flight prices {nice_date(day)}", state.get("price_email_day") != day))
-
+    # ---- alerts: what needs a look now, and the once-a-day summary of the rest (alerts.py) ----
+    full = not only_new and not travel_day
+    trails = log_trails(read_log()) if fares else {}
+    now_items, summary_items, summary, buys = price_alerts(cfg, latest, state, fares, trails, now, adults, full and not blocked)
+    names, page = AIRPORT_NAMES, PAGE_URL
     # Buy alerts: one push per route that crossed its price, with a button straight to that flight's
     # booking page (Google Flights -> the airline's own checkout).
-    for key, new, target, best in buys:
-        booking = best and book_link(key, best["flight"], adults)
-        flight = f"{best['airline']} {best['flight'][:2]} {best['flight'][2:]}" if best else ""
-        text = (f"{describe(key)}: ${new} per person, below your ${target:g}"
-                + (f"\n{flight} at {time_label(best['departs'])}" if best else "")
-                + "\nTap Book, pick the cheapest fare, Continue to the airline. Cancel free within 24 hours.")
-        buttons = ([(f"Book {flight}", booking)] if booking else []) + [("Open route", route_link(key))]
+    for it in [x for x in now_items if x["key"] in buys and x["reason"] == "target" and x["fare"] == "nonstop"]:
+        text = (f"${it['price']} per person, under your ${it['target']:g} target. {alerts.long_date(it['dep'])}. {it['detail']}."
+                "\nTap Book, pick the cheapest fare, Continue to the airline. Cancel free within 24 hours.")
         try:
-            notify.send_push(f"BUY {describe(key)}".replace(" · ", " "), text, buttons=buttons)
+            notify.send_push(f"Buy: {alerts.route([it], names, True)} is ${it['price']}", text,
+                             buttons=([("Book", it["book"])] if it["book"] else []) + [("See route", it["link"])])
         except Exception as e:
             print(f"  buy push failed: {e}")
+
+    if now_items:
+        groups = alerts.instant_order(alerts.cluster(now_items))
+        title = alerts.subject(groups, names)
+        alert = new_alert("now", title, items=[saved_item(x) for g in groups for x in g])
+        alerts_out.append(alert)
+        # Routes with one-click booking get their own BUY push above instead of a place in this one.
+        rest = [g for g in ([x for x in g if x["key"] not in buys] for g in groups) if g]
+        top = rest[0][0] if rest else None
+        buttons = ([("Book", top["book"])] if top and top["book"] and len(rest) == 1 else []) + [("See alert", alert_link(alert))]
+        notify.send(title, alerts.lines_now(groups, names, now) + f"\n\nAll fares: {page}",
+                    html=alerts.html_now(groups, names, now, page, f"{page}#a=list"), buttons=buttons,
+                    push=(alerts.subject(rest, names), alerts.lines_now(rest, names, now, links=False)) if rest else None)
+    if summary_items:
+        drops, ups = [x for x in summary_items if x["reason"] != "up"], [x for x in summary_items if x["reason"] == "up"]
+        trips = [t.get("name", "") for t in cfg.get("trips", [])]
+        title = alerts.summary_subject(drops, ups, names)
+        alert = new_alert("summary", title, items=[saved_item(x) for x in summary_items])
+        alerts_out.append(alert)
+        text = alerts.lines_summary(drops, ups, trips, names, summary["since"], summary["repeats"])
+        notify.send(title, f"{text}\n\nAll fares: {page}", buttons=[("See summary", alert_link(alert))],
+                    html=alerts.html_summary(drops, ups, trips, names, summary["since"], summary["repeats"], page, f"{page}#a=list"),
+                    push=(title, f"{len(drops)} fare{'s' if len(drops) != 1 else ''} went down and {len(ups)} went up since {summary['since']}."))
 
     # If most searches failed, Google is probably blocking us. Say so, but not every hour.
     attempted = done + len(errors)
@@ -1073,8 +1122,9 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         text = (f"No price check finished between {when(gap_since)} and {when(now)} Eastern ({hours:.0f} hours), "
                 f"so price changes during that time weren't alerted as they happened.\n\n"
                 f"{outcome} Prices were compared with the last check before the gap, so "
-                + ("the price alert sent with this check covers everything that changed since then."
-                   if lines else "nothing changed enough to alert since then.")
+                + ("anything under your target, at a new low or newly nonstop is in the alert sent with this check"
+                   if now_items else "nothing new is under your target, at a new low or newly nonstop")
+                + ". Other changes are in the daily summary."
                 + "\n\nThe tracker can't see why checks stopped. Usually the PC that runs them was off, "
                 "asleep or offline; otherwise they failed (the PC keeps a log in pc-check.log)."
                 + f" You'll get this message at most every {HEALTH_ALERT_EVERY.seconds // 3600} hours.")
@@ -1085,7 +1135,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         health_alert = True
 
     RESULTS.write_text(json.dumps({
-        "stamp": stamp, "fares": fares, "price_email_day": price_email_day, "unpriced_bag_airlines": sorted(unpriced), "failure_alert": failure_alert, "health_alert": health_alert,
+        "stamp": stamp, "fares": fares, "summary": summary and {"at": summary["at"], "prices": summary["prices"]}, "unpriced_bag_airlines": sorted(unpriced), "failure_alert": failure_alert, "health_alert": health_alert,
         "empty_streaks": empty_streaks,
         "alerts": alerts_out,
         "last_run": {"at": stamp, "searched": len(fares), "total": len(routes), "searches": attempted,
@@ -1094,7 +1144,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
                      "daily": len(routes) - len(todo), "errors": errors[:20], "extra_errors": len(extra_errors), "blocked": blocked,
                      "only_new": only_new or travel_day},  # travel-day checks don't replace the hourly summary
     }, sort_keys=True), encoding="utf-8")
-    print(f"{len(lines)} alert lines ({dict(counts)}), {len(errors)} errors"
+    print(f"{len(now_items)} fares alerted now, {f'summary of {len(summary_items)}' if summary else 'no summary due'}, {len(errors)} errors"
           f"{f', {len(extra_errors)} 1-stop/skiplagged lookups refused' if extra_errors else ''}")
     return 0
 
@@ -1482,7 +1532,6 @@ def merge():
     out = io.StringIO()
     csv.writer(out, lineterminator="\n").writerows(log_rows)
     vault.write_text(HISTORY, out.getvalue())
-    write_json(LATEST, latest)
     save_alerts(res.get("alerts", []))
     drop_past_dates(cfg)
     # The sign-up relay for shared trip pages' "Email me updates" (friends.py). The page creates it
@@ -1490,12 +1539,19 @@ def merge():
     if any((t.get("share") or {}).get("id") for t in cfg.get("trips", [])) and not cfg.get("signup_topic"):
         cfg["signup_topic"] = "trip-signup-" + os.urandom(12).hex()
         vault.write_text(CONFIG, json.dumps(cfg, indent=2) + "\n")
-    write_trip_pages(cfg, latest, [dict(zip(log_rows[0], r)) for r in log_rows[1:]])
+    log_dicts = [dict(zip(log_rows[0], r)) for r in log_rows[1:]]
+    write_trip_pages(cfg, latest, log_dicts)
+    # What each fare means against the route's history, for the page's review list.
+    trails, at = log_trails(log_dicts), datetime.now(timezone.utc)
+    for k, e in latest.items():
+        e["story"] = alerts.price_story(trails.get(k, []), e.get("price"), e.get("low"), at, LOCAL_TZ)
+    write_json(LATEST, latest)
 
     if res.get("unpriced_bag_airlines"):
         state["unpriced_bag_airlines"] = res["unpriced_bag_airlines"]
-    if res.get("price_email_day"):
-        state["price_email_day"] = res["price_email_day"]  # later price emails that day join its thread
+    if res.get("summary"):
+        state["summary"] = res["summary"]  # what the next summary compares with
+    state.pop("price_email_day", None)
     if res["failure_alert"]:
         state["last_failure_alert"] = stamp
     if res.get("health_alert"):

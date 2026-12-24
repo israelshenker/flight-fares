@@ -101,12 +101,19 @@ ol li{margin-bottom:6px}
 .msg.good{color:var(--down)}
 .empty{text-align:center;padding:30px 10px}
 .alertpanel{border-color:var(--accent);margin-top:10px}
-.alertline,.alertrow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:9px 0;color:var(--ink);font:inherit}
-.alertline:disabled{opacity:.6;cursor:default}
-.alertline .what{font-size:12px;font-weight:650;letter-spacing:.02em}
-.alertline .what.down{color:var(--down)} .alertline .what.up{color:var(--up)} .alertline .what.skip{color:#a21caf}
-@media (prefers-color-scheme:dark){.alertline .what.skip{color:#f0abfc}}
-.alertline .price.down{color:var(--down)} .alertline .price.up{color:var(--up)}
+.alertrow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;background:none;padding:9px 0;color:var(--ink);font:inherit}
+.revtrip{font-size:15px;margin:18px 0 4px}
+.rev{border-top:1px solid var(--line);padding:12px 0}
+.revtop{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.revprice{font-size:22px;font-weight:600;line-height:1.2} .revprice.good{color:var(--down)}
+.revstat{font-weight:600} .revstat.good{color:var(--down)}
+.revstat::after{content:"."}
+.revbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.revbtns button,.btnlink{font-size:14px;padding:5px 12px}
+.btnlink{display:inline-block;border-radius:9px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);text-decoration:none}
+.pbar{position:relative;height:6px;border-radius:3px;background:var(--line);margin:12px 7px 6px}
+.pbar i{position:absolute;top:-4px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:var(--muted)} .pbar i.good{background:var(--down)}
+.pends{display:flex;justify-content:space-between;margin-bottom:4px}
 table.grid th,table.grid td{white-space:nowrap}
 table.grid tbody th{text-align:left;font-weight:600}
 table.grid thead th:first-child,table.grid tbody th{position:sticky;left:0;z-index:1;background:var(--card);box-shadow:1px 0 0 var(--line)}
@@ -371,15 +378,15 @@ td.times{color:var(--muted);font-size:13px}
     <h2>Settings</h2>
     <div class="row">
       <label class="f">Passengers (for routes without their own number; prices are per person) <input type="number" id="setAdults" min="1" max="9"></label>
-      <label class="f">Alert on change of ($) <input type="number" id="setDollars" min="0" step="1"></label>
+      <label class="f">Daily summary: include changes of ($) <input type="number" id="setDollars" min="0" step="1"></label>
       <label class="f">or (%) <input type="number" id="setPercent" min="0" step="0.5"></label>
     </div>
-    <p class="small muted" style="margin-top:0">You get an email and push when a fare moves by either amount, up or down. 0 turns that one off. $1 means any change.</p>
+    <p class="small muted" style="margin-top:0">You're alerted right away when a fare drops below a route's alert price, hits its lowest yet, or a nonstop appears. Other changes of either amount go in one summary a day, at about 8 AM Eastern. 0 turns that one off. $1 means any change.</p>
     <div class="row" style="flex-direction:column;align-items:flex-start;gap:6px">
       <label class="inline"><input type="checkbox" id="setSkip"> Look for skiplagged fares (one-stop tickets hourly, two-stop every 3 hours)</label>
       <label class="inline"><input type="checkbox" id="setSkipIntl"> For domestic trips, also include skiplagged tickets that continue to an international city (passport needed at check-in). International trips always include them.</label>
       <label class="inline"><input type="checkbox" id="setOneStop"> Look for 1-stop fares to the same airport (shown next to the nonstop, never instead of it)</label>
-      <label class="inline"><input type="checkbox" id="setNewLow"> Alert when a route hits its lowest fare since tracking began (even if the $ and % amounts are 0)</label>
+      <label class="inline"><input type="checkbox" id="setNewLow"> Alert right away when a route hits its lowest fare since tracking began</label>
     </div>
     <p class="small muted" style="margin-top:0">A skiplagged fare is a ticket to a city past your destination that connects there, when it's cheaper to book it and get off at the connection. One-way, carry-on only; round trips and routes with checked bags are skipped. Airlines forbid it and may penalize repeat use.</p>
     <div class="row" style="align-items:center;margin-bottom:0">
@@ -1355,7 +1362,7 @@ function render() {
             <div class="muted small">checked ${esc(ago(cur.checked_at))} · <a class="gf" href="${googleLink(w)}" target="_blank" rel="noopener">Google Flights: nonstop ↗</a> · <a class="gf" href="${skiplaggedLink(w)}" target="_blank" rel="noopener">Skiplagged ↗</a></div></div>
           <div class="right"><div class="price" style="color:var(--up)">GONE</div><div class="muted small">${info.price != null ? `last $${esc(info.price)}` : ""}${info.at ? ` · until ${esc(when(info.at))}` : ""}</div></div>
         </div>
-        <div class="muted small" style="margin-top:6px">No nonstop flights on the latest check. Still checked every hour; if they come back you'll get a NEW NONSTOP alert.</div>
+        <div class="muted small" style="margin-top:6px">No nonstop flights on the latest check. Still checked every hour; if they come back you'll get an alert.</div>
         ${h ? `<div class="skiprow"><span class="skip">Skiplagged</span> <b>$${h.price}</b> · ${esc(h.airline)} ${esc(timeLabel(h.departs))} · ticket to <b>${esc(CITY[h.final] ? `${CITY[h.final]} (${h.final})` : h.final)}</b> · <a href="${ticketLink(w, h)}" target="_blank" rel="noopener">see this ticket on Google Flights ↗</a></div>` : ""}
         ${airlines ? `<div class="tablewrap"><table class="airlines"><thead><tr><th>Airline</th><th class="num">Last fare before it went</th></tr></thead><tbody>${airlines}</tbody></table></div>` : ""}
         <div class="mid">${sparkline(lows)}<span class="muted small">${seen.length ? `Low $${Math.min(...seen)} · High $${Math.max(...seen)} while it had fares` : ""}</span>
@@ -2137,32 +2144,104 @@ function replayLog(w, log) {
 const historyRows = changes => changes.slice().reverse().map(r => r.marker
   ? `<tr><td>${esc(when(r.at))}</td><td colspan="2"><i>Bags/times changed (was: ${esc(r.marker)})</i></td></tr>`
   : `<tr><td>${esc(when(r.at))}</td><td>${r.airline ? esc(r.airline) : "—"}</td><td class="num">${r.price != null ? "$" + r.price : r.airline ? "no longer offered" : "no nonstops"}</td></tr>`).join("");
+// "Recent alerts" is a review list: one row per route with its newest alert, the fare now, and
+// whether the deal is still there. alerts.json items (tracker.py saved_item): {key, reason: target |
+// low | nonstop | drop | up, fare: nonstop | 1 stop | skiplagged, price, was, target}.
+const NEAR = {JFK: "New York (JFK)", LGA: "New York (LaGuardia)", ...Object.fromEntries([...AIRPORTS.fl, ...AIRPORTS.ny].filter(([c]) => c !== "JFK" && c !== "LGA"))};
+const cityOf = c => NEAR[c] || CITY[c] || c;
+const longDate = iso => new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", {timeZone: "UTC", weekday: "long", month: "long", day: "numeric"});
+// Dismissed rows: {route key: when}. Kept in this browser at once, and in config.json (so the
+// phone and the PC agree) a moment later if this browser is connected.
+let dismissed = {}, dismissTimer = null;
+try { dismissed = JSON.parse(localStorage.getItem("alertsDismissed") || "{}"); } catch {}
+const dismissedAt = k => [dismissed[k] || "", config.alerts_dismissed?.[k] || ""].sort()[1];
+function dismissAlert(key) {
+  dismissed[key] = new Date().toISOString();
+  try { localStorage.setItem("alertsDismissed", JSON.stringify(dismissed)); } catch {}
+  render();
+  if (token) { clearTimeout(dismissTimer); dismissTimer = setTimeout(saveDismissed, 3000); }
+}
+async function saveDismissed() {
+  if (busy) { dismissTimer = setTimeout(saveDismissed, 3000); return; }
+  try {
+    await updateConfig(c => {
+      const all = {...(c.alerts_dismissed || {})}, keys = new Set(c.watches.map(wKey));
+      for (const [k, at] of Object.entries(dismissed)) if (at > (all[k] || "")) all[k] = at;
+      c.alerts_dismissed = Object.fromEntries(Object.entries(all).filter(([k]) => keys.has(k)));
+    }, "Dismiss alerts from web page");
+  } catch {}  // still dismissed in this browser; goes along with the next one
+}
+function muteRoute(key, on) {
+  if (!needToken(() => muteRoute(key, on))) return;
+  save(() => updateConfig(c => { for (const w of c.watches) if (wKey(w) === key) { if (on) w.muted = true; else delete w.muted; } }, `Alerts ${on ? "off" : "on"} for a route from web page`));
+}
+// Alerts saved before the review list existed: keep the kinds that are still sent right away.
+function alertItems(a) {
+  if (a.kind !== "prices") return a.items || [];
+  return (a.items || []).flatMap(it => {
+    const m = /BELOW \$([\d.]+)/.exec(it.what), reason = m ? "target" : /NEW LOW/.test(it.what) ? "low" : /NEW NONSTOP/.test(it.what) ? "nonstop" : null;
+    return reason ? [{key: it.key, reason, fare: "nonstop", price: it.price, ...(m ? {target: +m[1]} : {})}] : [];
+  });
+}
+function reviewRow(w, it, at) {
+  const k = wKey(w), cur = latest[k], story = it.fare === "nonstop" ? cur?.story : null;
+  const now = it.fare === "1 stop" ? oneFare(cur, w)?.price : it.fare === "skiplagged" ? skipFare(cur, w)?.price : cur?.price;
+  const there = now != null && now <= it.price, good = there && (!story || story.good);  // green = a good price
+  const status = now == null ? "That fare is gone" : now < it.price ? `Still there, now $${it.price - now} lower` : there ? "Still there" : `Up $${now - it.price} since the alert`;
+  const why = {target: `under your $${it.target} target`, low: "its lowest yet", nonstop: "a new nonstop", up: it.was ? `up from $${it.was}` : "", drop: it.was ? `down from $${it.was}` : "a new fare"}[it.reason];
+  const fl = it.fare === "nonstop" && !w.return ? cheapestFlight(cur) : null;
+  const book = now == null ? null : it.fare === "1 stop" ? oneStopLink(w) : it.fare === "skiplagged" ? ticketLink(w, skipFare(cur, w)) : (fl && bookLink(w, fl.flight)) || googleLink(w);
+  const bar = story && now != null && story.high > story.low ? `<div class="pbar"><i class="${story.good ? "good" : ""}" style="left:${Math.round((now - story.low) / (story.high - story.low) * 100)}%"></i></div>
+    <div class="pends small muted"><span>Low $${story.low}</span><span>High $${story.high}</span></div>` : "";
+  return `<div class="rev"><div class="revtop"><div><b>${esc(cityOf(w.origin))} to ${esc(cityOf(w.dest))}</b>
+      <div class="small muted">${esc([longDate(w.depart), it.fare === "nonstop" ? "" : it.fare, ...optTags(optsCode(w))].filter(Boolean).join(" · "))}</div></div>
+    <div class="revprice${good ? " good" : ""}">${now == null ? "–" : "$" + now}</div></div>
+    ${bar}
+    <div class="small"><span class="revstat${good ? " good" : ""}">${esc(status)}</span>${story?.text ? " " + esc(story.text) + "." : ""}</div>
+    <div class="small muted">Alerted ${esc(when(at, true))} at $${esc(it.price)}${why ? ", " + esc(why) : ""}.</div>
+    <div class="revbtns">${book ? `<a class="btnlink" href="${esc(book)}" target="_blank" rel="noopener noreferrer">Book</a>` : ""}<button data-alert-route="${esc(k)}">See route</button><button data-dismiss="${esc(k)}">Dismiss</button><button data-mute="${esc(k)}">Mute this route</button></div></div>`;
+}
+// Rows grouped by trip (flights in no trip last), then date; within a date, deals still there first.
+function reviewGroups(rows) {
+  const trip = w => tripsOf().find(t => (w.trips || []).includes(t.id))?.id || "";
+  const gone = r => { const c = latest[wKey(r.w)]; const n = r.it.fare === "nonstop" ? c?.price : r.it.fare === "1 stop" ? oneFare(c, r.w)?.price : skipFare(c, r.w)?.price; return !(n != null && n <= r.it.price); };
+  rows.sort((x, y) => x.w.depart.localeCompare(y.w.depart) || gone(x) - gone(y) || x.it.price - y.it.price);
+  return [...tripsOf().map(t => [t.id, t.name]), ["", tripsOf().length ? "Not in a trip" : ""]].map(([id, name]) => {
+    const mine = rows.filter(r => trip(r.w) === id);
+    return mine.length ? `${name ? `<h3 class="revtrip">${esc(name)}</h3>` : ""}${mine.map(r => reviewRow(r.w, r.it, r.at)).join("")}` : "";
+  }).join("");
+}
 function alertHtml() {
+  const byKey = new Map(tracked().map(w => [wKey(w), w]));
+  const head = title => `<div class="group" style="margin:0"><h2 style="margin:0">${title}</h2><button class="link small" data-close-alert="1">Close</button></div>`;
   if (alertView === "list") {
-    return `<div class="panel alertpanel"><div class="group" style="margin:0"><h2 style="margin:0">Recent alerts</h2><button class="link small" data-close-alert="1">Close</button></div>
-      <div class="small muted" style="margin:2px 0 8px">Last 50 kept · newest first</div>${alerts.length ? alerts.map(a => `
-      <button class="alertrow" data-open-alert="${esc(a.id)}"><span><b>${esc(a.title)}</b><span class="small muted" style="display:block">${esc(when(a.at, true))}</span></span>
-        <span class="small muted">${a.items?.length ? a.items.length + " ›" : "›"}</span></button>`).join("") : `<p class="small muted">No alerts saved yet.</p>`}</div>`;
+    const rows = new Map();
+    for (const a of alerts) for (const it of alertItems(a)) {  // newest alert first
+      const w = byKey.get(it.key);
+      if (it.reason === "up" || !w || w.muted || rows.has(it.key) || dismissedAt(it.key) >= new Date(a.at).toISOString()) continue;
+      rows.set(it.key, {w, it, at: a.at});
+    }
+    const notes = alerts.filter(a => a.text), muted = [...byKey.values()].filter(w => w.muted);
+    return `<div class="panel alertpanel">${head("Recent alerts")}
+      <div class="small muted" style="margin:2px 0 8px">${rows.size ? `${rows.size} route${rows.size > 1 ? "s" : ""} to review. A dismissed route comes back only with a new alert.` : "Nothing to review."}</div>
+      ${reviewGroups([...rows.values()])}
+      ${muted.length ? `<h3 class="revtrip">Muted routes</h3>${muted.map(w => `<div class="revtop small" style="padding:6px 0"><span>${esc(cityOf(w.origin))} to ${esc(cityOf(w.dest))} <span class="muted">· ${esc([niceDate(w.depart), ...optTags(optsCode(w))].join(" · "))}</span></span><button class="link small" data-unmute="${esc(wKey(w))}">Unmute</button></div>`).join("")}` : ""}
+      ${notes.length ? `<h3 class="revtrip">Messages from the tracker</h3>${notes.map(a => `
+      <button class="alertrow" data-open-alert="${esc(a.id)}"><span><b>${esc(a.title)}</b><span class="small muted" style="display:block">${esc(when(a.at, true))}</span></span><span class="small muted">›</span></button>`).join("")}` : ""}</div>`;
   }
   const a = alerts.find(x => x.id === alertView);
   if (!a) {
-    return `<div class="panel alertpanel"><div class="group" style="margin:0"><h2 style="margin:0">Alert</h2><button class="link small" data-close-alert="1">Close</button></div>
+    return `<div class="panel alertpanel">${head("Alert")}
       <p class="small muted">This alert is still being saved. It will appear here in about a minute.</p></div>`;
   }
-  const lines = (a.items || []).map(it => {
-    const w = tracked().find(x => wKey(x) === it.key);
-    const [route, , ] = it.key.split("|");
-    const label = route.replace("-", " → ");
-    return `<button class="alertline" ${w ? `data-alert-route="${esc(it.key)}"` : "disabled"}><span>
-        <span class="what ${esc(it.tone)}">${esc(it.what)}</span>
-        <span class="route" style="display:block;font-size:15px">${esc(label)}${w ? ' <span class="muted">›</span>' : ' <span class="small muted">(no longer tracked)</span>'}</span>
-        <span class="small muted" style="display:block">${esc(it.sub)}</span></span>
-      <span class="price ${it.tone === "up" ? "up" : it.tone === "skip" ? "" : "down"}" style="font-size:18px">$${esc(it.price)}</span></button>`;
-  }).join("");
-  return `<div class="panel alertpanel"><div class="group" style="margin:0"><h2 style="margin:0">Alert</h2><button class="link small" data-close-alert="1">Close</button></div>
-    <div class="small muted" style="margin:2px 0 8px"><b>${esc(a.title)}</b> · sent ${esc(when(a.at, true))}${a.items?.length ? ` · ${a.items.length} change${a.items.length > 1 ? "s" : ""}` : ""}</div>
-    ${a.text ? `<p style="margin:0 0 6px">${esc(a.text)}</p>` : ""}${a.details ? (/^https?:/.test(a.details) ? `<a class="small" href="${esc(a.details)}" target="_blank" rel="noopener">Technical details on GitHub ↗</a>` : `<span class="small muted">Details: ${esc(a.details)}</span>`) : ""}
-    ${lines}</div>`;
+  const items = alertItems(a).filter(it => byKey.has(it.key)), ups = items.filter(it => it.reason === "up");
+  const rows = items.filter(it => it.reason !== "up" && !byKey.get(it.key).muted && dismissedAt(it.key) < new Date(a.at).toISOString()).map(it => ({w: byKey.get(it.key), it, at: a.at}));
+  return `<div class="panel alertpanel">${head(a.kind === "summary" ? "Fare summary" : "Alert")}
+    <div class="small muted" style="margin:2px 0 8px"><b>${esc(a.title)}</b> · sent ${esc(when(a.at, true))} · <button class="link small" data-recent-alerts="1">All recent alerts</button></div>
+    ${a.text ? `<p style="margin:0 0 6px;white-space:pre-line">${esc(a.text)}</p>` : ""}${a.details ? (/^https?:/.test(a.details) ? `<a class="small" href="${esc(a.details)}" target="_blank" rel="noopener">Technical details on GitHub ↗</a>` : `<span class="small muted">Details: ${esc(a.details)}</span>`) : ""}
+    ${reviewGroups(rows)}
+    ${ups.length ? `<h3 class="revtrip">Prices that went up</h3>${ups.sort((x, y) => (y.price - y.was) - (x.price - x.was)).map(it => { const w = byKey.get(it.key);
+      return `<div class="revtop small" style="padding:4px 0"><button class="link small" style="text-align:left" data-alert-route="${esc(it.key)}">${esc(cityOf(w.origin))} to ${esc(cityOf(w.dest))}, ${esc(niceDate(w.depart))}</button><span>$${it.price}, up $${it.price - it.was}</span></div>`; }).join("")}` : ""}</div>`;
 }
 function openAlertFromLink() {
   const m = /[#&]a=([^&]+)/.exec(location.hash);
@@ -2170,7 +2249,7 @@ function openAlertFromLink() {
   window.history.replaceState(null, "", location.pathname + location.search);
   alertView = decodeURIComponent(m[1]); backToAlert = null;
   render(); window.scrollTo({top: 0});
-  if (!alerts.some(a => a.id === alertView)) setTimeout(() => reload(), 45000);  // push arrived before its save finished
+  if (alertView !== "list" && !alerts.some(a => a.id === alertView)) setTimeout(() => reload(), 45000);  // push arrived before its save finished
 }
 window.addEventListener("hashchange", openAlertFromLink);
 let alertScroll = 0;
@@ -2186,6 +2265,9 @@ document.addEventListener("click", e => {
   else if (b.dataset.openArchive) { archiveView = b.dataset.openArchive; render(); window.scrollTo({top: 0}); }
   else if (b.dataset.closeArchive) { archiveView = null; render(); }
   else if (b.dataset.openAlert) { alertView = b.dataset.openAlert; render(); window.scrollTo({top: 0}); }
+  else if (b.dataset.dismiss) dismissAlert(b.dataset.dismiss);
+  else if (b.dataset.mute) muteRoute(b.dataset.mute, true);
+  else if (b.dataset.unmute) muteRoute(b.dataset.unmute, false);
   else if (b.dataset.closeAlert) { alertView = null; backToAlert = null; render(); }
   else if (b.dataset.alertRoute) { alertScroll = window.scrollY; backToAlert = alertView; alertView = null; openRoute(b.dataset.alertRoute); }
   else if (b.dataset.backAlert) { alertView = backToAlert; backToAlert = null; render(); window.scrollTo({top: alertScroll}); }

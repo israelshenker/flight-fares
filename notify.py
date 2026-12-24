@@ -4,12 +4,10 @@ import smtplib
 import time
 import urllib.request
 from email.message import EmailMessage
-from email.utils import make_msgid
 
 
-def send_email(subject, body, thread=None, first=False, to=None):
-    """thread: emails with the same thread id and subject land in one Gmail conversation.
-    The first email of a thread carries the thread's Message-ID; later ones reply to it."""
+def send_email(subject, body, to=None, html=None):
+    """html: the designed version; `body` is what plain-text mail readers show."""
     sender = os.environ.get("GMAIL_ADDRESS")
     password = os.environ.get("GMAIL_APP_PASSWORD")
     if not sender or not password:
@@ -19,12 +17,9 @@ def send_email(subject, body, thread=None, first=False, to=None):
     msg["Subject"] = subject
     msg["From"] = sender
     msg["To"] = to or os.environ.get("ALERT_EMAIL_TO") or sender  # to: a friend on a shared trip (friends.py)
-    if thread and first:
-        msg["Message-ID"] = f"<{thread}@flight-tracker>"
-    elif thread:
-        msg["Message-ID"] = make_msgid(domain="flight-tracker")
-        msg["In-Reply-To"] = msg["References"] = f"<{thread}@flight-tracker>"
     msg.set_content(body)
+    if html:
+        msg.add_alternative(html, subtype="html")
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as smtp:
         smtp.login(sender, password)
         smtp.send_message(msg)
@@ -48,33 +43,30 @@ def send_push(title, body, click=None, buttons=None):
         method="POST",
     )
     urllib.request.urlopen(req, timeout=30).close()
+    global _last_push
+    _last_push = time.monotonic()
 
 
 # The push goes out first and the email this many seconds later, so the phone's email sound
 # doesn't cut off the push's notification sound (user's request).
 EMAIL_AFTER_PUSH_SECONDS = 15
+_last_push = None  # when this run's latest push went out
 
 
-def send(title, body, click=None, thread=None):
-    """click: page the push notification's "Open alert" button opens.
-    thread: (id, subject, first) to put the email in a shared conversation; the push keeps
-    `title` and the email body starts with it."""
+def send(title, body, click=None, html=None, push="same", buttons=None):
+    """click: page the push notification's "Open alert" button opens (or give its buttons).
+    html: the email's designed version. push: (title, text) when the push reads differently;
+    None sends only the email."""
+    if push == "same":
+        push = (title, body)
     for channel in (send_push, send_email):
         try:
             if channel is send_push:
-                send_push(title, body, click)
+                if push:
+                    send_push(*push, click, buttons)
                 continue
-            if os.environ.get("NTFY_TOPIC"):
-                time.sleep(EMAIL_AFTER_PUSH_SECONDS)
-            if thread:
-                send_email(thread[1], f"{title}\n\n{body}", thread[0], thread[2])
-            else:
-                send_email(title, body)
+            if _last_push is not None:
+                time.sleep(max(0, EMAIL_AFTER_PUSH_SECONDS - (time.monotonic() - _last_push)))
+            send_email(title, body, html=html)
         except Exception as e:  # one channel failing shouldn't stop the other
             print(f"  {channel.__name__} failed: {e}")
-
-
-if __name__ == "__main__":
-    from tracker import PAGE_URL
-    send("Flight tracker test", f"If you can read this, alerts are working.\n\nAll fares: {PAGE_URL}", click=PAGE_URL)
-    print("Test alert sent.")
