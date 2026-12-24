@@ -725,14 +725,19 @@ def options_words(opts):
     return ", ".join(([" and ".join(bags) + " included"] if bags else []) + ([f"{o['adults']} {'people' if o['adults'] > 1 else 'person'}"] if o["adults"] else []) + parts)
 
 
-def target_for(w, trips, going):
-    """The price a flight alerts under: its own, else its trip's for that direction (trip["alert"]:
-    {"going", "back"}; in several trips, the highest). 0 = none. Same rule as the page's targetFor()."""
+def target_for(w, cfg, going):
+    """The price a flight alerts under; 0 = none. Its own, else its date's (cfg["date_alerts"]:
+    "2027-02-10|<trip id>" for that trip's flights that day, "|none" for flights in no trip, or
+    just the date for all), else its trip's for that direction (trip["alert"]: {"going", "back"}).
+    In several trips, the highest. Same rule as the page's targetSource()."""
     if w.get("alert_below"):
         return float(w["alert_below"])
-    key = watch_key(w)
+    days, ids, key = cfg.get("date_alerts") or {}, w.get("trips") or [], watch_key(w)
+    day = max(float(days.get(f"{w['depart']}|{i}") or 0) for i in ids or ["none"])
+    if day or days.get(w["depart"]):
+        return day or float(days[w["depart"]])
     return max((float((t.get("alert") or {}).get("going" if going[t["id"]].get(key, True) else "back") or 0)
-                for t in trips if t["id"] in (w.get("trips") or [])), default=0.0)
+                for t in cfg.get("trips", []) if t["id"] in ids), default=0.0)
 
 
 def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
@@ -747,7 +752,7 @@ def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
         going[t["id"]] = trip_going([w for w in watches.values() if t["id"] in (w.get("trips") or [])], t)
     no_skip, onestop_off = skiplagged_off_keys(cfg), onestop_off_keys(cfg)
     stamp = now.isoformat(timespec="seconds")
-    buys = {k for k, w in watches.items() if w.get("alert_below") and w.get("book")}
+    buys = {k for k, w in watches.items() if w.get("book") and target_for(w, cfg, going)}
 
     def nonstop(key):
         """The route's cheapest nonstop after this check, with its airlines, times and flights."""
@@ -789,7 +794,7 @@ def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
         if not w or w.get("muted"):
             continue
         price, _ = nonstop(key)
-        prev, target = (before or {}).get("price"), target_for(w, cfg.get("trips", []), going)
+        prev, target = (before or {}).get("price"), target_for(w, cfg, going)
         seen = (before or {}).get("last_seen_at")
         quiet = bool(price and prev is None and (before or {}).get("last_price") and seen
                      and now - datetime.fromisoformat(seen) < QUIET_RETURN)
@@ -1490,6 +1495,10 @@ def drop_past_dates(cfg):
             off = [d for d in cfg[f] if d >= today]
             changed |= off != cfg[f]
             cfg[f] = off
+    if cfg.get("date_alerts"):
+        days = {k: v for k, v in cfg["date_alerts"].items() if k[:10] >= today}
+        changed |= days != cfg["date_alerts"]
+        cfg["date_alerts"] = days
     if changed:
         print(f"  dropping {len(cfg.get('watches', [])) - len(watches)} past route/dates")
         cfg["watches"] = watches
