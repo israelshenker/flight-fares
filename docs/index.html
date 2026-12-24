@@ -126,6 +126,7 @@ ol li{margin-bottom:6px}
 .bellpanel{border:1px solid var(--accent);border-radius:12px;padding:12px 14px;margin:10px 0 4px;white-space:normal;background:var(--card)}
 .bellpanel p{margin:6px 0}
 .bellprice{font-weight:600} .bellpanel .bellbox{width:90px;font-size:18px;font-weight:600;padding:4px 8px}
+.bellair{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0} .bellair button{font-size:13px;padding:3px 10px;border-radius:999px} .bellair button.off{color:var(--up);border-color:var(--up);background:color-mix(in srgb,var(--up) 10%,transparent)}
 .bellslide{display:block;width:100%;margin:14px 0 4px;accent-color:var(--accent)}
 .revbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .revbtns button,.btnlink{font-size:14px;padding:5px 12px}
@@ -525,6 +526,10 @@ async function updateConfig(mutate, message) {
     if (cfg.date_alerts) {  // past days and deleted trips
       const ids = new Set(["", "none", ...(cfg.trips || []).map(t => t.id)]);
       cfg.date_alerts = Object.fromEntries(Object.entries(cfg.date_alerts).filter(([k]) => k.slice(0, 10) >= today && ids.has(k.slice(11))));
+      if (cfg.date_alert_skip) {
+        cfg.date_alert_skip = Object.fromEntries(Object.entries(cfg.date_alert_skip).filter(([k]) => cfg.date_alerts[k]));
+        if (!Object.keys(cfg.date_alert_skip).length) delete cfg.date_alert_skip;
+      }
       if (!Object.keys(cfg.date_alerts).length) delete cfg.date_alerts;
     }
     const body = {message: commitMessage(message), content: b64encode(await sealText(JSON.stringify(cfg, null, 2) + "\n")), branch: "main"};
@@ -1029,6 +1034,8 @@ $("btnSaveTrips").onclick = () => {
         if (t.share) x.share = t.share;
         const alert = (c.trips || []).find(y => y.id === t.id)?.alert;  // set with the trip's bells, not here
         if (alert) x.alert = alert;
+        const off = (c.trips || []).find(y => y.id === t.id)?.alert_skip;
+        if (off) x.alert_skip = off;
         // Friends removed here stop getting emails at the next check; keep only ids still signed up.
         const rm = (t.remove_subs || []).filter(id => subscribers.subs?.[id]);
         if (rm.length) x.remove_subs = rm;
@@ -1732,7 +1739,9 @@ $("btnDoAdd").onclick = () => {
 
 // ---------- price alert per route ----------
 // A flight's own alert price wins, then its date's, then its trip's for that direction (trip.alert:
-// {going, back}; in several trips, the highest). Same rule as tracker.py target_for().
+// {going, back}; in several trips, the highest). Same rule as tracker.py alert_rule().
+// Airlines left out of an alert sit beside its price: w.alert_skip, config.date_alert_skip[date key],
+// trip.alert_skip = {going, back}, each a list of airline names.
 // config.date_alerts: {"2027-02-10": 150} for every flight that day, or "2027-02-10|<trip id>" for one
 // trip's flights that day ("|none" = flights in no trip), set while that trip is picked.
 let tripWays = {cfg: null, map: new Map()};  // trip id -> tripGoing() of its flights, per loaded config
@@ -1742,17 +1751,17 @@ function tripWay(w, t) {
   return tripWays.map.get(t.id).get(wKey(w)) === false ? "back" : "going";
 }
 const tripTargets = w => tripsOf().filter(t => t.alert && (w.trips || []).includes(t.id))
-  .map(t => ({trip: t, price: +t.alert[tripWay(w, t)] || 0})).filter(x => x.price).sort((x, y) => y.price - x.price);
+  .map(t => ({trip: t, price: +t.alert[tripWay(w, t)] || 0, skip: t.alert_skip?.[tripWay(w, t)] || []})).filter(x => x.price).sort((x, y) => y.price - x.price);
 const inScope = (w, id) => !id || (id === "none" ? !(w.trips || []).length : (w.trips || []).includes(id));
 const dateKey = (date, id) => date + (id ? "|" + id : "");
-function targetSource(w) {  // {price, from: "own" | "date" | "trip", ...} or null
-  if (+w.alert_below) return {price: +w.alert_below, from: "own"};
-  const days = config.date_alerts || {}, ids = w.trips?.length ? w.trips : ["none"];
-  const best = ids.map(id => ({price: +days[dateKey(w.depart, id)] || 0, from: "date", key: dateKey(w.depart, id)})).sort((a, b) => b.price - a.price)[0];
+function targetSource(w) {  // {price, skip, from: "own" | "date" | "trip", ...} or null
+  if (+w.alert_below) return {price: +w.alert_below, skip: w.alert_skip || [], from: "own"};
+  const days = config.date_alerts || {}, off = config.date_alert_skip || {}, ids = w.trips?.length ? w.trips : ["none"];
+  const best = ids.map(id => ({price: +days[dateKey(w.depart, id)] || 0, skip: off[dateKey(w.depart, id)] || [], from: "date", key: dateKey(w.depart, id)})).sort((a, b) => b.price - a.price)[0];
   if (best.price) return best;
-  if (+days[w.depart]) return {price: +days[w.depart], from: "date", key: w.depart};
+  if (+days[w.depart]) return {price: +days[w.depart], skip: off[w.depart] || [], from: "date", key: w.depart};
   const t = tripTargets(w)[0];
-  return t ? {price: t.price, from: "trip", trip: t.trip} : null;
+  return t ? {price: t.price, skip: t.skip, from: "trip", trip: t.trip} : null;
 }
 const targetFor = w => targetSource(w)?.price || null;
 // The cheapest nonstop an alert looks at: without the airlines it leaves out.
@@ -1762,7 +1771,10 @@ function fareWithout(w, skip) {
   const p = Object.entries(cur.airlines || {}).filter(([a]) => !skip.includes(a)).map(x => x[1]);
   return p.length ? Math.min(...p) : null;
 }
-const isUnder = w => { const t = targetFor(w), p = latest[wKey(w)]?.price; return !!t && p != null && p < t; };
+const alertFare = w => fareWithout(w, targetSource(w)?.skip);
+const isUnder = w => { const t = targetFor(w), p = alertFare(w); return !!t && p != null && p < t; };
+const listWords = (a, or) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} ${or} ${a.at(-1)}`;
+const skipWords = skip => skip?.length ? `not ${listWords(skip, "or")}` : "";
 
 // The bell: gray = no alert, blue = alert set, green = the fare is under it now. Tapping it opens
 // the price picker right there. bell: {key} or {trip, way} or {date, id}, place, value (as typed), scope,
@@ -1771,7 +1783,7 @@ let bell = null;
 const BELL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 4h16l-2-4V9a6 6 0 0 0-6-6zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 function bellBtn(w, place, short) {
   const t = targetFor(w), k = wKey(w), open = bell?.key === k && bell.place === place;
-  return `<button class="bell${isUnder(w) ? " under" : t ? " on" : ""}" data-bell="${esc(k)}" data-place="${place}" aria-expanded="${open}" aria-label="${t ? `Price alert under $${t}. Change it` : "Add a price alert"}" title="${t ? `Alerts you when the fare drops under $${t}${isUnder(w) ? " (it's under now)" : ""}` : "Add a price alert"}">${BELL}${t ? `<span>Under $${t}</span>` : short ? "" : "<span>Add alert</span>"}</button>`;
+  return `<button class="bell${isUnder(w) ? " under" : t ? " on" : ""}" data-bell="${esc(k)}" data-place="${place}" aria-expanded="${open}" aria-label="${t ? `Price alert under $${t}. Change it` : "Add a price alert"}" title="${t ? `Alerts you when the fare drops under $${t}${targetSource(w).skip.length ? `, ${skipWords(targetSource(w).skip)}` : ""}${isUnder(w) ? " (it's under now)" : ""}` : "Add a price alert"}">${BELL}${t ? `<span>Under $${t}</span>` : short ? "" : "<span>Add alert</span>"}</button>`;
 }
 const bellIs = b => !!bell && ["key", "trip", "way", "date", "id", "place"].every(f => (bell[f] || "") === (b[f] || ""));
 function tripBell(t, way, place) {
@@ -1808,12 +1820,13 @@ function bellFlights() {
 const sameRoute = w => tracked().filter(x => x.origin === w.origin && x.dest === w.dest && !x.return === !w.return && optsCode(x) === optsCode(w));
 // Each flight's cheapest nonstop over time, [[ms, price]], from the change log.
 let trailCache = {log: null, map: new Map()};
-function fareTrail(w) {
+function fareTrail(w, skip = []) {
   if (trailCache.log !== history) trailCache = {log: history, rows: groupLog(history), map: new Map()};
-  const k = wKey(w);
+  const k = wKey(w) + "#" + [...skip].sort().join();
   if (!trailCache.map.has(k)) {
     const fares = {}, out = [];
-    for (const h of trailCache.rows[k] || []) {
+    for (const h of trailCache.rows[wKey(w)] || []) {
+      if (skip.includes(h.airline)) continue;
       if (h.price != null) fares[h.airline] = h.price; else if (h.airline) delete fares[h.airline]; else for (const a in fares) delete fares[a];
       const at = Date.parse(h.at), low = Object.keys(fares).length ? Math.min(...Object.values(fares)) : null;
       if (out.length && out.at(-1)[0] === at) out.at(-1)[1] = low; else out.push([at, low]);
@@ -1823,12 +1836,12 @@ function fareTrail(w) {
   return trailCache.map.get(k);
 }
 // Checks in the last 14 days (or since tracking began) that would have sent an alert at this price.
-function wouldAlert(ws, target) {
+function wouldAlert(ws, target, skip) {
   const times = new Set(), from = Date.now() - 14 * 864e5;
   let first = Infinity;
   for (const w of ws) {
     let prev = null;
-    for (const [at, p] of fareTrail(w)) {
+    for (const [at, p] of fareTrail(w, skip)) {
       first = Math.min(first, at);
       if (p == null) continue;
       if (at >= from && prev != null && p < target && prev >= target) times.add(at);
@@ -1837,21 +1850,27 @@ function wouldAlert(ws, target) {
   }
   return {n: times.size, days: Math.max(1, Math.min(14, Math.ceil((Date.now() - first) / 864e5))), known: first < Infinity};
 }
-function bellRange(ws) {
-  const p = ws.flatMap(w => [...fareTrail(w).map(x => x[1]), latest[wKey(w)]?.price, latest[wKey(w)]?.low]).filter(x => x != null);
+function bellRange(ws, skip = []) {
+  const p = ws.flatMap(w => [...fareTrail(w, skip).map(x => x[1]), fareWithout(w, skip), skip.length ? null : latest[wKey(w)]?.low]).filter(x => x != null);
   return p.length && Math.max(...p) > Math.min(...p) ? [Math.min(...p), Math.max(...p)] : null;
 }
 function bellWords() {
   const v = Math.round(+bell.value), ws = bellFlights();
   if (!(v > 0)) return "Type a price, or drag the slider.";
-  const now = ws.map(w => latest[wKey(w)]?.price).filter(p => p != null), under = now.filter(p => p < v).length, a = wouldAlert(ws, v);
+  const now = ws.map(w => fareWithout(w, bell.skip)).filter(p => p != null), under = now.filter(p => p < v).length, a = wouldAlert(ws, v, bell.skip);
   const today = !ws.length ? "No flights would use this." : ws.length > 1 ? `${under} of ${ws.length} flights ${under === 1 ? "is" : "are"} under $${v} now.${under ? " You'll hear about those the next time they drop under it." : ""}`
-    : !now.length ? "There's no nonstop fare right now."
+    : !now.length ? `There's no nonstop fare${bell.skip.length ? " on the other airlines" : ""} right now.`
     : under ? `It's $${now[0]} now, already under. You'll hear the next time it drops under $${v}.` : `It's $${now[0]} now, $${now[0] - v} ${now[0] === v ? "above: the alert comes once it's lower" : "above this"}.`;
   return today + (a.known ? ` In the last ${a.days > 1 ? a.days + " days" : "day"} this would have alerted you ${a.n === 0 ? "zero times" : a.n === 1 ? "once" : a.n === 2 ? "twice" : a.n + " times"}.` : "");
 }
+// Allegiant and Frontier first (user's choice), then every other airline seen on these flights.
+function bellAirlines(ws) {
+  const first = ["Allegiant", "Frontier"], rest = new Set(bell.skip);
+  for (const w of ws) for (const a of Object.keys(latest[wKey(w)]?.airlines || {})) rest.add(a);
+  return [...first, ...[...rest].filter(a => !first.includes(a)).sort()];
+}
 function bellPanel() {
-  const ws = bellFlights(), range = bellRange(ws), w = bell.key && tracked().find(x => wKey(x) === bell.key);
+  const ws = bellFlights(), range = bellRange(ws, bell.skip), w = bell.key && tracked().find(x => wKey(x) === bell.key);
   const mine = bell.date ? ownOnDay().length : 0, daySet = bell.date && +config.date_alerts?.[dateKey(bell.date, bell.id)];
   const own = bell.trip ? tripById(bell.trip)?.alert?.[bell.way] : bell.date ? daySet || (mine && bell.all) : w?.alert_below;
   const src = w && !own && targetSource(w);
@@ -1861,6 +1880,7 @@ function bellPanel() {
     ${range ? `<input type="range" class="bellslide" min="${range[0]}" max="${range[1]}" step="1" value="${Math.min(range[1], Math.max(range[0], v))}" aria-label="Alert price">
       <div class="pends small muted"><span>Low $${range[0]}</span><span>High $${range[1]}</span></div>` : ""}
     <p class="small bellwords" aria-live="polite">${esc(bellWords())}</p>
+    <div class="bellair small" role="group" aria-label="Airlines to leave out of this alert"><span class="muted">Leave out:</span>${bellAirlines(ws).map(a => `<button data-bell-air="${esc(a)}" aria-pressed="${bell.skip.includes(a)}"${bell.skip.includes(a) ? ' class="off"' : ""}>${bell.skip.includes(a) ? "✕ " : ""}${esc(a)}</button>`).join("")}</div>
     ${src ? `<p class="small muted">This flight now uses the alert for ${src.from === "trip" ? `the ${esc(src.trip.name)} trip` : `the whole day (${esc(niceDate(w.depart))})`}. A price saved here replaces it for this flight only. <button class="link small" data-all-targets="1">Change or remove that one</button></p>` : ""}
     ${bell.date ? `<p class="small muted">For all ${esc(scopeName(bell.id))} on ${esc(niceDate(bell.date))}, including ones added later.${bell.id && bell.id !== "none" ? " For every flight that day, set the Trip menu to All routes." : ""}</p>` : ""}
     ${bell.date && bell.id && !daySet && config.date_alerts?.[bell.date] ? `<p class="small muted">These flights now use the alert for the whole day. A price saved here replaces it for ${esc(scopeName(bell.id))} only.</p>` : ""}
@@ -1880,7 +1900,8 @@ function openBell(next) {
   const ws = bellFlights(), w = next.key && ws[0];
   const set = next.trip ? tripById(next.trip)?.alert?.[next.way] : next.date ? config.date_alerts?.[dateKey(next.date, next.id)] || config.date_alerts?.[next.date] : targetFor(w);
   // No alert yet: start at the low end of the usual fare or today's cheapest, whichever is lower.
-  const now = ws.map(x => latest[wKey(x)]?.price).filter(p => p != null);
+  bell.skip = [...((next.trip ? tripById(next.trip)?.alert_skip?.[next.way] : next.date ? config.date_alert_skip?.[config.date_alerts?.[dateKey(next.date, next.id)] ? dateKey(next.date, next.id) : next.date] : targetSource(w)?.skip) || [])];
+  const now = ws.map(x => fareWithout(x, bell.skip)).filter(p => p != null);
   const start = [...now, ...(w ? latest[next.key]?.story?.usual || [] : [])];
   bell.value = String(set || (start.length ? Math.min(...start) : ""));
   bell.book = !!w?.book;
@@ -1918,6 +1939,11 @@ document.addEventListener("click", e => {
   else if (b.dataset.dayBell) openBell({date: b.dataset.dayBell, id: b.dataset.dayId, place: b.dataset.place});
   else if (b.dataset.allTargets) { bell = null; alertView = "targets"; archiveView = null; backToAlert = null; render(); window.scrollTo({top: 0}); }
   else if (b.dataset.dropTarget) { bell = JSON.parse(b.dataset.dropTarget); saveBell(true); }
+  else if (b.dataset.bellAir) {
+    const a = b.dataset.bellAir;
+    bell.skip = bell.skip.includes(a) ? bell.skip.filter(x => x !== a) : [...bell.skip, a];
+    render(); document.querySelector(`[data-bell-air="${CSS.escape(a)}"]`)?.focus();
+  }
   else if (b.dataset.bellSave) saveBell(false);
   else if (b.dataset.bellRemove) saveBell(true);
   else if (b.dataset.bellClose) { bell = null; render(); }
@@ -1927,7 +1953,7 @@ function saveBell(remove) {
   const v = Math.round(+bell.value);
   if (!remove && !(v > 0)) { document.querySelector(".bellpanel .msg").textContent = "Type a price in whole dollars, like 120."; return; }
   if (!needToken(() => saveBell(remove))) return;
-  const {trip, way, book, date, id} = bell, keys = new Set(bellFlights().map(wKey));
+  const {trip, way, book, date, id, skip = []} = bell, keys = new Set(bellFlights().map(wKey));
   save(async () => {
     await updateConfig(c => {
       if (trip) {
@@ -1936,16 +1962,22 @@ function saveBell(remove) {
         t.alert = {...(t.alert || {})};
         if (remove) delete t.alert[way]; else t.alert[way] = v;
         if (!Object.keys(t.alert).length) delete t.alert;
+        t.alert_skip = {...(t.alert_skip || {})};
+        if (remove || !skip.length) delete t.alert_skip[way]; else t.alert_skip[way] = skip;
+        if (!Object.keys(t.alert_skip).length) delete t.alert_skip;
       } else if (date) {
         // Included flights drop their own price and follow the day's (one-click booking stays on).
-        for (const w of c.watches) if (keys.has(wKey(w)) && w.alert_below) { delete w.alert_below; if (remove) delete w.book; }
+        for (const w of c.watches) if (keys.has(wKey(w)) && w.alert_below) { delete w.alert_below; delete w.alert_skip; if (remove) delete w.book; }
         const days = {...(c.date_alerts || {})};
         if (!remove && !id) for (const k of Object.keys(days)) if (k.startsWith(date + "|")) delete days[k];
         if (remove) delete days[dateKey(date, id)]; else days[dateKey(date, id)] = v;
         c.date_alerts = days;
+        const off = Object.fromEntries(Object.entries(c.date_alert_skip || {}).filter(([k]) => days[k] && k !== dateKey(date, id)));
+        if (!remove && skip.length) off[dateKey(date, id)] = skip;
+        if (Object.keys(off).length) c.date_alert_skip = off; else delete c.date_alert_skip;
       } else for (const w of c.watches) if (keys.has(wKey(w))) {
-        delete w.alert_below; delete w.book;
-        if (!remove) { w.alert_below = v; if (book) w.book = true; }
+        delete w.alert_below; delete w.book; delete w.alert_skip;
+        if (!remove) { w.alert_below = v; if (book) w.book = true; if (skip.length) w.alert_skip = skip; }
       }
     }, "Set a price alert from web page");
     bell = null;
@@ -2041,7 +2073,7 @@ function bulkApply(x) {
     if (f > 0 || t < 24) { y.time_from = f; y.time_to = t; }
   }
   const mode = $("bulkAlertMode").value;
-  if (mode === "remove") delete y.alert_below;
+  if (mode === "remove") { delete y.alert_below; delete y.alert_skip; }
   if (mode === "set" && +$("bulkBelow").value > 0) y.alert_below = Math.round(+$("bulkBelow").value);
   return y;
 }
@@ -2433,12 +2465,13 @@ function alertFlight(w, skip) {
   return (cur?.flights || []).filter(f => f.flight && f.price === p && !skip.includes(f.airline)).sort((x, y) => (x.departs || "").localeCompare(y.departs || ""))[0] || null;
 }
 function reviewRow(w, it, at) {
-  const k = wKey(w), cur = latest[k], story = it.fare === "nonstop" ? cur?.story : null;
-  const now = it.fare === "1 stop" ? oneFare(cur, w)?.price : it.fare === "skiplagged" ? skipFare(cur, w)?.price : cur?.price;
+  const k = wKey(w), cur = latest[k], off = it.reason === "target" && it.fare === "nonstop" ? targetSource(w)?.skip || [] : [];
+  const own = fareWithout(w, off), story = it.fare === "nonstop" && own === cur?.price ? cur?.story : null;  // off: airlines this alert leaves out
+  const now = it.fare === "1 stop" ? oneFare(cur, w)?.price : it.fare === "skiplagged" ? skipFare(cur, w)?.price : own;
   const there = now != null && now <= it.price, good = there && (!story || story.good);  // green = a good price
   const status = now == null ? "That fare is gone" : now < it.price ? `Still there, now $${it.price - now} lower` : there ? "Still there" : `Up $${now - it.price} since the alert`;
   const why = {target: `under your $${it.target} target`, low: "its lowest yet", nonstop: "a new nonstop", up: it.was ? `up from $${it.was}` : "", drop: it.was ? `down from $${it.was}` : "a new fare"}[it.reason];
-  const fl = it.fare === "nonstop" && !w.return ? cheapestFlight(cur) : null;
+  const fl = it.fare === "nonstop" && !w.return ? alertFlight(w, off) : null;
   const book = now == null ? null : it.fare === "1 stop" ? oneStopLink(w) : it.fare === "skiplagged" ? ticketLink(w, skipFare(cur, w)) : (fl && bookLink(w, fl.flight)) || googleLink(w);
   const bar = story && now != null && story.high > story.low ? `<div class="pbar"><i class="${story.good ? "good" : ""}" style="left:${Math.round((now - story.low) / (story.high - story.low) * 100)}%"></i></div>
     <div class="pends small muted"><span>Low $${story.low}</span><span>High $${story.high}</span></div>` : "";
@@ -2461,10 +2494,10 @@ function reviewGroups(rows) {
   }).join("");
 }
 // "Price alerts": every alert that's set, by trip, day and flight, each with its price and Remove.
-function targetRow(name, sub, ws, price, pill, drop, open) {
-  const now = ws.map(w => latest[wKey(w)]?.price).filter(p => p != null), under = now.filter(p => p < price).length, low = now.length ? Math.min(...now) : null;
-  const range = bellRange(ws), at = v => Math.max(0, Math.min(100, Math.round((v - range[0]) / (range[1] - range[0]) * 100)));
-  return `<div class="rev"><div class="revtop"><div><b>${esc(name)}</b><div class="small muted">${esc(sub)}</div></div>
+function targetRow(name, sub, ws, price, pill, drop, open, skip = []) {
+  const now = ws.map(w => fareWithout(w, skip)).filter(p => p != null), under = now.filter(p => p < price).length, low = now.length ? Math.min(...now) : null;
+  const range = bellRange(ws, skip), at = v => Math.max(0, Math.min(100, Math.round((v - range[0]) / (range[1] - range[0]) * 100)));
+  return `<div class="rev"><div class="revtop"><div><b>${esc(name)}</b><div class="small muted">${esc([sub, skipWords(skip)].filter(Boolean).join(" · "))}</div></div>
       <div class="revbtns" style="margin:0;justify-content:flex-end">${pill}<button data-drop-target="${esc(JSON.stringify(drop))}" aria-label="Remove the alert for ${esc(name)}">Remove</button></div></div>
     ${range && low != null ? `<div class="pbar tbar"><s style="width:${at(price)}%"></s><i class="${under ? "good" : ""}" style="left:${at(low)}%"></i></div>` : ""}
     <div class="small"><span class="revstat${under ? " good" : ""}">${low == null ? "No nonstop fare now" : ws.length > 1 ? `${under ? `${under} of ${ws.length} flights under it now` : "None under it now"}` : under ? "Under it now" : `$${low - price || 0} above it`}</span>${low == null ? "" : ` ${ws.length > 1 ? "Cheapest" : "Fare"} now $${low}.`}</div>${open}</div>`;
@@ -2482,9 +2515,9 @@ function targetsHtml(head) {
   return `<div class="panel alertpanel">${head("Price alerts")}
     <div class="small muted" style="margin:2px 0 8px">${n ? "Tap a price to change it. On each bar, the shaded part is under your price and the dot is the cheapest fare now." : "No price alerts yet."}</div>
     ${n ? "" : `<p class="small">Tap a bell to add one: beside a date in the calendar for the whole day, beside a fare for one flight, or under the Trip menu for a trip.</p>`}
-    ${trips.length ? `<h3 class="revtrip">Trips</h3>${trips.map(x => targetRow(`${x.t.name}, ${x.way === "back" ? "returning" : "going"}`, count(x.ws), x.ws, x.price, tripBell(x.t, x.way, "all"), {trip: x.t.id, way: x.way}, bellIs({trip: x.t.id, way: x.way, place: "all"}) ? bellPanel() : "")).join("")}` : ""}
-    ${days.length ? `<h3 class="revtrip">Whole days</h3>${days.map(x => targetRow(longDate(x.date), `${count(x.ws)}${x.id ? ` · only ${scopeName(x.id)}` : ""}`, x.ws, x.price, dayBell(x.date, x.id, "all"), {date: x.date, id: x.id, all: false}, dayOpen(x.date, x.id, "all"))).join("")}` : ""}
-    ${own.length ? `<h3 class="revtrip">Single flights</h3>${own.map(w => targetRow(`${cityOf(w.origin)} to ${cityOf(w.dest)}`, [longDate(w.depart), ...optTags(optsCode(w)), ...(w.muted ? ["muted, so it won't alert"] : [])].join(" · "), [w], +w.alert_below, bellBtn(w, "all"), {key: wKey(w), scope: "one"}, bellOpen(w, "all"))).join("")}` : ""}</div>`;
+    ${trips.length ? `<h3 class="revtrip">Trips</h3>${trips.map(x => targetRow(`${x.t.name}, ${x.way === "back" ? "returning" : "going"}`, count(x.ws), x.ws, x.price, tripBell(x.t, x.way, "all"), {trip: x.t.id, way: x.way}, bellIs({trip: x.t.id, way: x.way, place: "all"}) ? bellPanel() : "", x.t.alert_skip?.[x.way])).join("")}` : ""}
+    ${days.length ? `<h3 class="revtrip">Whole days</h3>${days.map(x => targetRow(longDate(x.date), `${count(x.ws)}${x.id ? ` · only ${scopeName(x.id)}` : ""}`, x.ws, x.price, dayBell(x.date, x.id, "all"), {date: x.date, id: x.id, all: false}, dayOpen(x.date, x.id, "all"), config.date_alert_skip?.[x.key])).join("")}` : ""}
+    ${own.length ? `<h3 class="revtrip">Single flights</h3>${own.map(w => targetRow(`${cityOf(w.origin)} to ${cityOf(w.dest)}`, [longDate(w.depart), ...optTags(optsCode(w)), ...(w.muted ? ["muted, so it won't alert"] : [])].join(" · "), [w], +w.alert_below, bellBtn(w, "all"), {key: wKey(w), scope: "one"}, bellOpen(w, "all"), w.alert_skip)).join("")}` : ""}</div>`;
 }
 // Calendar, List, Recent alerts, Price alerts: one row that stays at the top while scrolling.
 function tabsHtml() {

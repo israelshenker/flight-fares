@@ -725,19 +725,26 @@ def options_words(opts):
     return ", ".join(([" and ".join(bags) + " included"] if bags else []) + ([f"{o['adults']} {'people' if o['adults'] > 1 else 'person'}"] if o["adults"] else []) + parts)
 
 
-def target_for(w, cfg, going):
-    """The price a flight alerts under; 0 = none. Its own, else its date's (cfg["date_alerts"]:
-    "2027-02-10|<trip id>" for that trip's flights that day, "|none" for flights in no trip, or
-    just the date for all), else its trip's for that direction (trip["alert"]: {"going", "back"}).
-    In several trips, the highest. Same rule as the page's targetSource()."""
+def alert_rule(w, cfg, going):
+    """(the price a flight alerts under, 0 = none; airlines that alert leaves out). Its own, else its
+    date's (cfg["date_alerts"]: "2027-02-10|<trip id>" for that trip's flights that day, "|none" for
+    flights in no trip, or just the date for all), else its trip's for that direction (trip["alert"]:
+    {"going", "back"}). In several trips, the highest. Same rule as the page's targetSource()."""
     if w.get("alert_below"):
-        return float(w["alert_below"])
-    days, ids, key = cfg.get("date_alerts") or {}, w.get("trips") or [], watch_key(w)
-    day = max(float(days.get(f"{w['depart']}|{i}") or 0) for i in ids or ["none"])
-    if day or days.get(w["depart"]):
-        return day or float(days[w["depart"]])
-    return max((float((t.get("alert") or {}).get("going" if going[t["id"]].get(key, True) else "back") or 0)
-                for t in cfg.get("trips", []) if t["id"] in ids), default=0.0)
+        return float(w["alert_below"]), set(w.get("alert_skip") or [])
+    days, off, ids, key = cfg.get("date_alerts") or {}, cfg.get("date_alert_skip") or {}, w.get("trips") or [], watch_key(w)
+    d = max((f"{w['depart']}|{i}" for i in ids or ["none"]), key=lambda k: float(days.get(k) or 0))
+    d = d if days.get(d) else w["depart"]
+    if days.get(d):
+        return float(days[d]), set(off.get(d) or [])
+    best = (0.0, set())
+    for t in cfg.get("trips", []):
+        if t["id"] in ids:
+            way = "going" if going[t["id"]].get(key, True) else "back"
+            price = float((t.get("alert") or {}).get(way) or 0)
+            if price > best[0]:
+                best = price, set((t.get("alert_skip") or {}).get(way) or [])
+    return best
 
 
 def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
@@ -752,18 +759,30 @@ def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
         going[t["id"]] = trip_going([w for w in watches.values() if t["id"] in (w.get("trips") or [])], t)
     no_skip, onestop_off = skiplagged_off_keys(cfg), onestop_off_keys(cfg)
     stamp = now.isoformat(timespec="seconds")
-    buys = {k for k, w in watches.items() if w.get("book") and target_for(w, cfg, going)}
+    rules = {k: alert_rule(w, cfg, going) for k, w in watches.items()}
+    buys = {k for k, w in watches.items() if w.get("book") and rules[k][0]}
+    # Fares over time without the airlines an alert leaves out, for the alerts that do.
+    skips = {k: off for k, (_, off) in rules.items() if off}
+    kept = log_trails(read_log(), skips) if skips else {}
 
     def nonstop(key):
         """The route's cheapest nonstop after this check, with its airlines, times and flights."""
         f = fares.get(key)
         return (min(f["airlines"].values()) if f["airlines"] else None, f) if f else ((latest.get(key) or {}).get("price"), latest.get(key) or {})
 
+    def without(key, f, off):
+        """The same check's fares without those airlines."""
+        if not off:
+            return f
+        return {**f, "airlines": {a: p for a, p in (f.get("airlines") or {}).items() if a not in off},
+                "flights": [x for x in f.get("flights") or [] if x.get("airline") not in off]}
+
     def story(key, price):
-        trail = list(trails.get(key, []))
+        trail = list((kept if key in skips and price != nonstop(key)[0] else trails).get(key, []))
         if not trail or trail[-1][1] != price:
             trail.append([stamp, price])
-        return alerts.price_story(trail, price, (latest.get(key) or {}).get("low"), now, LOCAL_TZ)
+        low = (latest.get(key) or {}).get("low") if price == nonstop(key)[0] else None
+        return alerts.price_story(trail, price, low, now, LOCAL_TZ)
 
     def item(key, reason, fare, price, was=None, detail="", notes=(), book=None, **more):
         o, d, dep, ret, opts = split_key(key)
@@ -794,24 +813,34 @@ def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
         if not w or w.get("muted"):
             continue
         price, _ = nonstop(key)
-        prev, target = (before or {}).get("price"), target_for(w, cfg, going)
+        (target, off), prev = rules[key], (before or {}).get("price")
         seen = (before or {}).get("last_seen_at")
         quiet = bool(price and prev is None and (before or {}).get("last_price") and seen
                      and now - datetime.fromisoformat(seen) < QUIET_RETURN)
         if quiet:  # back from a short GONE: compare with its last real fare, not as a new nonstop
             prev = before["last_price"]
+        if off:  # only the other airlines count, for every right-away alert on this flight
+            every, f = price, without(key, f, off)
+            price = min(f["airlines"].values(), default=None)
+            old = kept.get(key) or [[None, None]]
+            gap = old[-1][1] is None and len(old) > 1 and now - datetime.fromisoformat(old[-1][0]) < QUIET_RETURN
+            own = old[-2][1] if gap else old[-1][1]
+        else:
+            every, own = price, prev
         if price:
             low = (before or {}).get("low") or prev
             new_low = bool(cfg.get("alert_new_low", True) and low and price < low)
-            under = bool(target and price < target and not (prev and prev < target))
+            under = bool(target and price < target and not (own and own < target))
             fresh = bool(before is not None and prev is None and before.get("checked_at"))
             if under or new_low or fresh:
+                prev = own
                 detail, book = nonstop_facts(key, price, f)
                 send_now.append(item(key, "target" if under else "low" if new_low else "nonstop", "nonstop", price,
                                      prev if prev != price else None, detail, book=book, target=target or None, also_low=new_low,
                                      was_at=(seen if quiet else before.get("checked_at")) if before else None))
         one, was = f.get("onestop"), ((before or {}).get("onestop") or {}).get("price")
-        if (target and onestop_shown(one, key, price, cfg, onestop_off) and one["price"] < target and price >= target
+        if (target and onestop_shown(one, key, every, cfg, onestop_off) and not off & set(re.split(r"\s*(?:,|\+|/|&| and )\s*", one["airline"]))
+                and one["price"] < target and (price or every) >= target
                 and not (was and was < target)):
             detail, note = onestop_facts(one, price)
             send_now.append(item(key, "target", "1 stop", one["price"], was if was != one["price"] else None, detail, [note], target=target,
@@ -1234,10 +1263,15 @@ def replay(rows):
         yield row, k, fares[k]
 
 
-def log_trails(rows):
-    """Each route key's cheapest nonstop over time, as [time, price] points where it changed."""
+def log_trails(rows, skips=None):
+    """Each route key's cheapest nonstop over time, as [time, price] points where it changed.
+    skips: {key: airlines to leave out}, and then only those routes."""
     trails = defaultdict(list)
     for row, k, fares in replay(rows):
+        if skips is not None:
+            if k not in skips:
+                continue
+            fares = {a: p for a, p in fares.items() if a not in skips[k]}
         cheapest = min(fares.values()) if fares else None
         at, t = utc(row["checked_at"]), trails[k]
         if t and t[-1][0] == at:
@@ -1499,6 +1533,8 @@ def drop_past_dates(cfg):
         days = {k: v for k, v in cfg["date_alerts"].items() if k[:10] >= today}
         changed |= days != cfg["date_alerts"]
         cfg["date_alerts"] = days
+        if cfg.get("date_alert_skip"):
+            cfg["date_alert_skip"] = {k: v for k, v in cfg["date_alert_skip"].items() if k in days}
     if changed:
         print(f"  dropping {len(cfg.get('watches', [])) - len(watches)} past route/dates")
         cfg["watches"] = watches
