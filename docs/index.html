@@ -72,6 +72,8 @@ input[type=number]{width:100px}
 .right{text-align:right}
 .price{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
 .mid{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px}
+.more{position:relative;border:0;margin:0;padding:0} .more summary{list-style:none;cursor:pointer;padding:0 10px;font-size:20px;line-height:1.3;color:var(--muted);border-radius:8px} .more summary::-webkit-details-marker{display:none} .more[open] summary,.more summary:hover{background:var(--soft);color:var(--accent)}
+.more>div{position:absolute;right:0;top:100%;z-index:5;display:grid;gap:4px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25)} .more>div button{border:0;background:none;text-align:left;white-space:nowrap}
 .spark{color:var(--accent)}
 .price.good{color:var(--down)}
 .mv{display:inline-block;font-size:max(9px,.5em);margin-right:.3em;vertical-align:.12em} .mv.up{color:var(--up)} .mv.down{color:var(--down)}
@@ -1308,7 +1310,7 @@ function render() {
     html += `<div class="group"><h3>${selectMode
       ? `<input type="checkbox" class="sel" data-sel-day="${esc(g)}" aria-label="Select all routes on ${esc(title)}"${daySel === dayKeys.length ? " checked" : ""}${daySel && daySel < dayKeys.length ? ' data-partial="1"' : ""}>`
       : `<button class="fold" data-fold-day="${esc(g)}" aria-expanded="${!dayFolded}" title="${dayFolded ? "Show" : "Hide"} this date's routes">${dayFolded ? "▸" : "▾"}</button>`}${esc(title)} <span class="muted small">· ${ws.length} route${ws.length > 1 ? "s" : ""}, cheapest first</span></h3>
-      <span style="display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center">${!selectMode && g.endsWith("|") ? dayBell(dep, tripFilter, "day") : ""}${!dayFolded && priced.length > 1 ? `<button class="link small" data-fold-all="${esc(g)}">${allRoutesFolded ? "Expand" : "Collapse"} all routes</button>` : ""}${g.endsWith("|") && config.skiplagged !== false ? `<button class="link small" data-skip-date="${esc(g.split("|")[0])}" title="${skipOff(g.split("|")[0]) ? "Start looking for skiplagged fares on this date" : "Stop looking for skiplagged fares on this date, e.g. if you need a checked bag"}">Skiplagged: ${skipOff(g.split("|")[0]) ? "off" : "on"}</button>` : ""}${g.endsWith("|") && config.onestop !== false ? `<button class="link small" data-one-date="${esc(g.split("|")[0])}" title="${oneOff(g.split("|")[0]) ? "Start looking for 1-stop fares on this date" : "Stop looking for 1-stop fares on this date"}">1-stop: ${oneOff(g.split("|")[0]) ? "off" : "on"}</button>` : ""}<button class="link small" data-edit-day="${esc(g)}" title="Change bags, times or passengers for every route on this date">Edit this date</button><button class="link small" data-stop-group="${esc(g)}">Stop all for this date</button></span></div>${dayOpen(dep, tripFilter, "day")}`;
+      <span style="display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center">${!selectMode && g.endsWith("|") ? dayBell(dep, tripFilter, "day") : ""}${!dayFolded && priced.length > 1 ? `<button class="link small" data-fold-all="${esc(g)}">${allRoutesFolded ? "Expand" : "Collapse"} all routes</button>` : ""}${g.endsWith("|") && config.skiplagged !== false ? `<button class="link small" data-skip-date="${esc(g.split("|")[0])}" title="${skipOff(g.split("|")[0]) ? "Start looking for skiplagged fares on this date" : "Stop looking for skiplagged fares on this date, e.g. if you need a checked bag"}">Skiplagged: ${skipOff(g.split("|")[0]) ? "off" : "on"}</button>` : ""}${g.endsWith("|") && config.onestop !== false ? `<button class="link small" data-one-date="${esc(g.split("|")[0])}" title="${oneOff(g.split("|")[0]) ? "Start looking for 1-stop fares on this date" : "Stop looking for 1-stop fares on this date"}">1-stop: ${oneOff(g.split("|")[0]) ? "off" : "on"}</button>` : ""}<details class="more"><summary aria-label="More for this date" title="More">⋯</summary><div><button data-edit-day="${esc(g)}" title="Change bags, times or passengers for every route on this date">Edit this date</button><button data-stop-group="${esc(g)}">Stop all for this date</button></div></details></span></div>${dayOpen(dep, tripFilter, "day")}`;
     if (dayFolded) {
       const best = priced[0];
       html += `<div class="card compact"><div class="daysum">${best
@@ -2562,6 +2564,7 @@ function openRoute(key) {
     || document.querySelector(`.nonechip [data-stop="${CSS.escape(key)}"]`)?.closest(".nonechip");
   if (card) { card.scrollIntoView({block: "center"}); card.classList.add("flash"); setTimeout(() => card.classList.remove("flash"), 2500); }
 }
+document.addEventListener("click", e => { for (const d of document.querySelectorAll(".more[open]")) if (!d.contains(e.target)) d.open = false; });
 window.addEventListener("hashchange", openFromLink);
 
 $("btnUnlock").onclick = async () => {
