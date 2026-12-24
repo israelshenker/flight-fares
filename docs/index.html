@@ -71,6 +71,7 @@ input[type=number]{width:100px}
 .arrow{color:var(--muted);font-weight:400}
 .right{text-align:right}
 .price{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+.bestnow{margin-top:14px} .bestnow h3{margin:0 0 4px;font-size:15px} .bestrow{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--line)} .bestrow .price{font-size:20px} .bestrow button.link{font-weight:600;text-align:left} .bestwhy{color:var(--down)}
 .mid{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px}
 .more{position:relative;border:0;margin:0;padding:0} .more summary{list-style:none;cursor:pointer;padding:0 10px;font-size:20px;line-height:1.3;color:var(--muted);border-radius:8px} .more summary::-webkit-details-marker{display:none} .more[open] summary,.more summary:hover{background:var(--soft);color:var(--accent)}
 .more>div{position:absolute;right:0;top:100%;z-index:5;display:grid;gap:4px;padding:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.25)} .more>div button{border:0;background:none;text-align:left;white-space:nowrap}
@@ -1251,6 +1252,26 @@ const oneFare = (cur, w) => !w.no_onestop && !oneOff(w.depart) && config.onestop
 const layoverLabel = m => `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m layover`;
 const skipFare = (cur, w) => !(cur?.hidden?.international && !isInternational(w.dest) && !config.skiplagged_intl_domestic) && !w.no_skiplagged && !skipOff(w.depart) && config.skiplagged !== false && cur?.hidden && (cur.price == null || cur.hidden.price < cur.price) ? cur.hidden : null;
 
+// "Best right now": up to 5 fares that are unusually low or under their alert price, cheapest first.
+function bestNowHtml(watches) {
+  const found = [];
+  for (const w of watches) {
+    const cur = latest[wKey(w)], src = targetSource(w), skip = src?.skip || [], p = fareWithout(w, skip);
+    if (w.muted || w.return || p == null) continue;
+    const under = !!src && p < src.price, story = p === cur.price ? cur.story : null;
+    if (!under && !story?.good) continue;
+    const usual = story?.usual?.[0];
+    found.push({w, p, skip, why: under ? `Under your $${src.price}` : story.text, off: Math.max(under ? 1 - p / src.price : 0, usual ? 1 - p / usual : 0)});
+  }
+  if (!found.length) return "";
+  const top = found.sort((x, y) => y.off - x.off).slice(0, 5).sort((x, y) => x.p - y.p);
+  return `<section class="card bestnow" aria-label="Best right now"><h3>Best right now</h3>${top.map(({w, p, skip, why}) => {
+    const f = alertFlight(w, skip), link = (f && bookLink(w, f.flight)) || googleLink(w);
+    return `<div class="bestrow"><b class="price good">$${p}</b><div><button class="link" data-alert-route="${esc(wKey(w))}">${esc(cityOf(w.origin))} to ${esc(cityOf(w.dest))}</button>
+      <div class="small muted">${esc([niceDate(w.depart), f ? `${f.airline} ${timeLabel(f.departs)}` : "", ...optTags(optsCode(w))].filter(Boolean).join(" · "))}</div><div class="small bestwhy">${esc(why)}</div></div>
+      <a class="btnlink" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Book</a></div>`;
+  }).join("")}</section>`;
+}
 function render() {
   const all = tracked(), watches = filterByTrip(all);
   const log = groupLog(history);  // key -> change-log rows, oldest first
@@ -1299,6 +1320,7 @@ function render() {
   } else {
     html = tabsHtml() + `<div class="toolbar">${backToAlert ? `<button class="link small" data-back-alert="1">‹ Back to alert</button>` : ""}<button class="link small" data-archived="1">Archived</button><button class="link small" data-select-mode="1">Select routes</button>${compareMode ? "" : `<button class="link small" data-fold-page="${anyOpen ? "collapse" : "expand"}">${anyOpen ? "Collapse all" : "Expand all dates"}</button>`}</div>${tripFilterHtml()}`;
   }
+  if (!selectMode && !archiveView) html += bestNowHtml(watches);
   for (const [g, ws] of compareMode && !selectMode ? [] : groups) {  // the calendar replaces the list
     const [dep, ret] = g.split("|");
     const title = niceDate(dep) + (ret ? `, returning ${niceDate(ret)}` : "");
