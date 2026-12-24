@@ -7,15 +7,18 @@ What a start does, in order:
   2. Brings this folder up to date with GitHub (the page saves route changes and "Check now"
      requests there).
   3. Picks at most one job:
-       - "Check now" pressed on the page since the last full check: a full check (every route).
-       - the last full check is 45+ minutes old: the normal hourly check (tracker --backup
+       - "Check now" pressed on the page: a full check, or with "Check these now" only the
+         routes picked there.
+       - the last full check is 55+ minutes old: the normal hourly check (tracker --backup
          decides; it also retries after 15 minutes when Google blocked the last check).
        - routes were added on the page: a quick check of just the new routes.
   4. Saves the results to GitHub, then sends friends' emails after a full check.
+  5. Stays until just before the next start, looking every POLL_EVERY seconds for a "Check now"
+     request, so one starts within about 2 minutes.
 
 Hard limits, so a bug can't multiply anything: one check at a time, at most MAX_FULL_PER_DAY
 full checks in 24 hours, and a check is stopped after CHECK_TIMEOUT. Nothing here starts
-another check; the next one happens only when Task Scheduler runs this again.
+another check by itself; that takes Task Scheduler or a new request from the page.
 
 This folder is a run copy: each start resets it to what's on GitHub (like a fresh GitHub machine
 did), so code changes are made elsewhere and pushed, never edited here.
@@ -40,6 +43,12 @@ LEFTOVERS = ["run_results.json", "friends_results.json", "skipped.flag", "blocke
 LOCK_STALE = timedelta(minutes=70)     # a lock this old is from a crashed start
 CHECK_TIMEOUT = 45 * 60                # seconds
 MAX_FULL_PER_DAY = 40                  # hourly is 24; blocked retries and "Check now" get some room
+
+
+MAX_PICKED_PER_DAY = 60                # "Check these now" requests
+POLL_EVERY = 120                       # seconds between looks for a request
+START_EVERY = 15 * 60                  # how often Task Scheduler starts this
+LAST_POLL = 29 * 60                    # no new work after this long: Task Scheduler stops a start at 60 min
 
 
 def now():
@@ -161,8 +170,19 @@ def main():
         return 0
     os.write(fd, str(os.getpid()).encode())
     os.close(fd)
+    began = time.monotonic()
     try:
-        return work()
+        rc = work()
+        # Finish before the next start is due: a start that finds this one running is lost.
+        elapsed = time.monotonic() - began
+        end = min((elapsed // START_EVERY + 1) * START_EVERY - 60, LAST_POLL)
+        while time.monotonic() - began + POLL_EVERY < end:
+            time.sleep(POLL_EVERY)
+            if new_request():
+                rc = work()
+                if new_request():
+                    break  # held by a daily limit (or another came in): the next start takes it
+        return rc
     except Exception as e:
         log(f"ERROR {e}")
         return 1
@@ -203,6 +223,16 @@ def note_schedule(memo):
         write_memo(memo)
 
 
+def new_request():
+    """Did the page ask for a check since the last one handled? Only looks; changes nothing."""
+    try:
+        git("fetch", "-q", "origin", "main", timeout=60)
+        asked = json.loads(git("show", "origin/main:check-now.json").stdout).get("at")
+        return bool(asked and asked != read_memo().get("handled_request"))
+    except Exception:
+        return False  # offline for a moment, or no request file
+
+
 def work():
     # 2. up to date with GitHub
     sync()
@@ -214,21 +244,25 @@ def work():
 
     # 3. pick at most one job
     recent = [x for x in memo.get("full_checks", []) if t - datetime.fromisoformat(x) < timedelta(days=1)]
-    requested = None
+    recent_picked = [x for x in memo.get("picked_checks", []) if t - datetime.fromisoformat(x) < timedelta(days=1)]
+    requested, picked = None, False
     try:
-        requested = json.loads(REQUEST.read_text(encoding="utf-8")).get("at")
+        request = json.loads(REQUEST.read_text(encoding="utf-8"))
+        requested, picked = request.get("at"), bool(request.get("routes"))
     except Exception:
         pass
     wants_now = bool(requested and requested != memo.get("handled_request"))
     config_changed = config_fingerprint() != memo.get("config")
 
-    if len(recent) >= MAX_FULL_PER_DAY:
+    if wants_now and picked and len(recent_picked) < MAX_PICKED_PER_DAY:
+        mode = "--picked"
+    elif len(recent) >= MAX_FULL_PER_DAY:
         log(f"daily limit: {len(recent)} full checks in the last 24 hours; not starting another")
         mode = "--new" if config_changed else None
-    elif wants_now:
+    elif wants_now and not picked:
         mode = "--all"
     else:
-        mode = "--backup"  # the tracker skips this (skipped.flag) if a full check ran <45 minutes ago
+        mode = "--backup"  # the tracker skips this (skipped.flag) if a full check started <55 minutes ago
     if mode is None:
         return 0
 
@@ -252,6 +286,8 @@ def work():
     full = mode in ("--all", "--backup")
     if full:
         memo["full_checks"] = recent + [t.isoformat(timespec="seconds")]
+    if mode == "--picked":
+        memo["picked_checks"] = recent_picked + [t.isoformat(timespec="seconds")]
     if wants_now:
         memo["handled_request"] = requested
     write_memo(memo)

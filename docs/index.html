@@ -395,7 +395,8 @@ td.times{color:var(--muted);font-size:13px}
   <button class="viewswitch" id="viewSwitch" hidden></button>
   <div class="selbar" id="selBar" hidden>
     <b id="selCount"></b>
-    <button class="primary" data-bulk="change">Change options</button>
+    <button class="primary" data-bulk="check">Check these now</button>
+    <button data-bulk="change">Change options</button>
     <button data-bulk="add">Also track with other options</button>
     <button data-bulk="trip">Trip…</button>
     <button data-bulk="skipoff">Skiplagged off</button>
@@ -1206,7 +1207,7 @@ function render() {
   if (state.last_run?.blocked) warns.push(`Google blocked most searches on the last check, so fares shown are from the last good check. Trying again in about 15 minutes.`);
   const extra = state.last_run?.extra_errors || 0;  // refused 1-stop / skiplagged lookups: a quiet note, not a failure
   $("warnings").innerHTML = warns.map(w => `<div class="warn">${w}</div>`).join("")
-    + (extra ? `<div class="small muted" style="margin:6px 0">Google blocked ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again next hour. Nonstop fares aren't affected.</div>` : "");
+    + (extra ? `<div class="small muted" style="margin:6px 0">Google refused ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again in about 6 hours. Nonstop fares aren't affected.</div>` : "");
 
   renderViewSwitch();
   if (!all.length) {
@@ -1418,13 +1419,17 @@ function renderViewSwitch() {
 $("viewSwitch").onclick = () => { compareMode = !compareMode; alertView = null; archiveView = null; render(); window.scrollTo({top: 0}); };
 
 // ---------- run status ----------
-// Checks run on the owner's PC (pc_check.py), which looks every 15 minutes for work. "Check now"
+// Checks run on the owner's PC (pc_check.py), which looks every 2 minutes for a request. "Check now"
 // saves check-now.json; this browser remembers when, until a full check newer than that shows up.
 let checkAsked = 0;
 try { checkAsked = +localStorage.getItem("checkAsked") || 0; } catch {}
 const setCheckAsked = t => { checkAsked = t; try { t ? localStorage.setItem("checkAsked", t) : localStorage.removeItem("checkAsked"); } catch {} };
+let askedKeys = [];  // "Check these now": the routes asked for (empty = a full check)
+try { askedKeys = JSON.parse(localStorage.getItem("askedKeys") || "[]"); } catch {}
+const setAskedKeys = k => { askedKeys = k; try { localStorage.setItem("askedKeys", JSON.stringify(k)); } catch {} };
 async function refreshRun() {
   const lr = state.last_run;
+  if (checkAsked && askedKeys.length && askedKeys.every(k => !latest[k] || Date.parse(latest[k].checked_at) >= checkAsked)) { setCheckAsked(0); setAskedKeys([]); }
   if (checkAsked && lr && Date.parse(lr.at) >= checkAsked) setCheckAsked(0);
   if (checkAsked && Date.now() - checkAsked > 3 * 3600e3) setCheckAsked(0);  // long gone; the warning below covers it
   renderStatus();
@@ -1438,7 +1443,7 @@ function renderStatus() {
     dot = mins > 25 ? "bad" : "busy";
     text = mins > 25
       ? `<b>Check requested ${Math.round(mins)} minutes ago, not done yet.</b> <span class="muted small">The PC that runs checks may be off, asleep or offline.</span>`
-      : `<b>Check requested.</b> <span class="muted small">The PC starts it within 15 minutes if it's on; a full check takes up to half an hour. Results show up here when it finishes.</span>`;
+      : `<b>Check requested${askedKeys.length ? ` for ${askedKeys.length} route${askedKeys.length > 1 ? "s" : ""}` : ""}.</b> <span class="muted small">The PC starts it within about 2 minutes if it's on (after the running check, if there is one); ${askedKeys.length ? "a few routes take a minute or two" : "a full check takes up to half an hour"}. Results show up here when it finishes.</span>`;
   } else if (lr) {
     if (lr.errors?.length && lr.errors.length >= (lr.searches || 1) / 2) dot = "bad";
     // Routes with no nonstop flights are checked once a day, not hourly. The tracker records
@@ -1912,6 +1917,7 @@ document.addEventListener("click", e => {
   else if (b.dataset.bulk === "oneoff") bulkOnestop(false);
   else if (b.dataset.bulk === "oneon") bulkOnestop(true);
   else if (b.dataset.oneDate) toggleOneDate(b.dataset.oneDate);
+  else if (b.dataset.bulk === "check") checkPicked([...selected]);
   else if (b.dataset.bulk === "stop") stopKeys([...selected], "the selected routes");
 });
 
@@ -1994,16 +2000,27 @@ $("btnSaveSettings").onclick = () => {
 // ---------- check now ----------
 $("btnCheck").onclick = () => {
   if (!needToken(() => $("btnCheck").click())) return;
+  requestCheck([]);
+};
+function checkPicked(keys) {
+  if (!keys.length || !needToken(() => checkPicked(keys))) return;
+  selectMode = false; selected.clear();
+  requestCheck(keys);
+}
+function requestCheck(keys) {
   save(async () => {
     // A request for the PC (pc_check.py): it runs a full check when this changes.
     for (let attempt = 0; ; attempt++) {
       const cur = await gh(`/contents/check-now.json?ref=main`);
       const sha = cur.status === 404 ? null : (await cur.json()).sha;
       const at = new Date().toISOString();
-      const body = {message: "Check now from web page", content: b64encode(JSON.stringify({at}) + "\n"), branch: "main", ...(sha ? {sha} : {})};
+      // The routes are locked like the rest of the data: the repo is public.
+      const ask = keys.length ? {at, routes: JSON.parse(await sealText(JSON.stringify(keys)))} : {at};
+      const body = {message: "Check now from web page", content: b64encode(JSON.stringify(ask) + "\n"), branch: "main", ...(sha ? {sha} : {})};
       try {
         await gh("/contents/check-now.json", {method: "PUT", body: JSON.stringify(body), headers: {"Content-Type": "application/json"}});
-        setCheckAsked(Date.parse(at));
+        setAskedKeys(keys);
+        setCheckAsked(Math.floor(Date.parse(at) / 1000) * 1000);
         return;
       } catch (e) {
         if ((e.status === 409 || e.status === 422) && attempt < 2) continue;
@@ -2011,7 +2028,7 @@ $("btnCheck").onclick = () => {
       }
     }
   });
-};
+}
 
 async function save(action, msgEl) {
   if (busy) return;

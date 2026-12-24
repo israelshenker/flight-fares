@@ -84,6 +84,18 @@ def search(depart, origins, dests, ret="", adults=1, carry_on=0, checked=0):
     return [it for it in parse(html) if it["flights"] == 1]
 
 
+def search_connections(depart, origins, dests, adults=1, carry_on=0, checked=0):
+    """One-stop tickets from Google's normal results page, in feed_search's shape. The page only
+    lists the few connections Google thinks are worth showing next to the nonstops (usually the
+    cheapest), so a route missing here just has none worth showing. Used since Dec 2026, when
+    feed_search stopped working. Tickets missing a requested bag's fee are left out: they would
+    look cheaper than they are. Raises Blocked if Google didn't return a results page."""
+    html = _client().get(URL, params={"tfs": build_tfs(depart, origins, dests, "", adults, carry_on, checked, max_stops=1),
+                                      "hl": "en", "curr": "USD"}).text
+    return [it for it in parse(html) if it["flights"] == 2
+            and not (carry_on and it["no_carry_fee"]) and not (checked and it["no_checked_fee"])]
+
+
 def flight_id(seg):
     """'UA1832' from a flight segment, or '' if Google didn't include it."""
     try:
@@ -128,6 +140,8 @@ def parse(html):
                 "departs": hhmm(seg[8]),
                 "flights": len(legs),
                 "flight": flight_id(seg),
+                "legs": [(l[3], l[6], hhmm(l[8]), flight_id(l)) for l in legs],
+                "times": [(hhmm(l[8]), hhmm(l[10]), *(l[20:22] if len(l) > 21 else (None, None))) for l in legs],
                 "no_carry_fee": bool(len(bags) > 2 and bags[2]),
                 "no_checked_fee": bool(len(bags) > 1 and bags[1]),
                 # Set even when no bags were asked for: Google can't price this airline's bags.
@@ -151,8 +165,10 @@ FEED_MAX_CITIES = 10
 def feed_search(depart, origins, dests, adults=1, carry_on=0, checked=0, max_stops=2, via=()):
     """One-way tickets with up to max_stops connections, cheapest first:
     [{"price", "airline", "legs": [(from, to, "HH:MM", flight), ...],
-      "times": [(depart "HH:MM", arrive "HH:MM", day offset), ...] per leg}].
-    Raises Blocked if Google sends back nothing usable."""
+      "times": [(depart "HH:MM", arrive "HH:MM", date it leaves, date it lands), ...] per leg}].
+    Raises Blocked if Google sends back nothing usable.
+    Dec 2026: Google answers this with error 13 nearly every time (it now expects requests
+    signed by its own page), so only the skiplagged passes still try it."""
     stops = max_stops + 1
     segment = [[[[a, 0] for a in origins]], [[[a, 0] for a in dests]], None, stops, None, None,
                depart, None, None, list(via) or None, None, None, None, None, 3]
@@ -187,8 +203,8 @@ def feed_search(depart, origins, dests, adults=1, carry_on=0, checked=0, max_sto
                 raw = item[0][2]
                 legs = [(l[3], l[6], hhmm(l[8]), flight_id(l)) for l in raw]
                 # Departure and arrival of each flight, for layovers: l[8] leaves, l[10] lands,
-                # l[21] the date it leaves, l[20]/l[22] unused here.
-                times = [(hhmm(l[8]), hhmm(l[10]), l[21] if len(l) > 21 else None) for l in raw]
+                # l[20] the date it leaves, l[21] the date it lands.
+                times = [(hhmm(l[8]), hhmm(l[10]), *(l[20:22] if len(l) > 21 else (None, None))) for l in raw]
                 price = item[1][0][1]
             except (IndexError, TypeError):
                 continue

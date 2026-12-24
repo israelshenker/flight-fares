@@ -74,13 +74,14 @@ CODE_ALIASES = {"PBI": "DJT"}  # Palm Beach was renamed PBI -> DJT in Aug 2026
 # Google's full results feed (~10 final cities per search, up to 300 tickets, cheapest
 # first), in two passes:
 #   one-stop tickets: connections limited to your destinations, so the 300 cheapest
-#     reach well past typical nonstop fares; checked every hourly run.
+#     reach well past typical nonstop fares.
 #   two-stop tickets: also allow common second stops (like Newark then Cleveland); more
 #     tickets compete for the 300, so it's a wider net.
-SKIP_EVERY = timedelta(minutes=50)  # both passes, every hourly run
+SKIP_EVERY = timedelta(hours=5, minutes=50)  # both passes, about every 6 hours
 SKIP_MAX_SEARCHES = 200  # per run; anything left goes first next run
 # One-stop fares to the tracked destination (shown next to the nonstop, never instead of it).
-ONESTOP_EVERY = timedelta(minutes=50)   # once every hourly run
+ONESTOP_EVERY = timedelta(hours=5, minutes=50)  # about every 6 hours (a try counts, even a refused one)
+ONESTOP_KEEP = timedelta(hours=24)      # an older 1-stop fare is dropped, not shown as current
 ONESTOP_MAX_SEARCHES = 60               # per run
 MIN_LAYOVER_MINUTES = 45                # tighter connections aren't realistic options
 SKIP_SPLIT_UP_TO = 200  # dollars; see hidden_search
@@ -385,6 +386,12 @@ def fares_for(route, itineraries):
     return out
 
 
+def last_try(entry_, name):
+    """When a route's optional lookup last ran, whether Google answered or refused."""
+    e = entry_ or {}
+    return max(e.get(f"{name}_checked_at") or "", e.get(f"{name}_tried_at") or "")
+
+
 def hidden_search(cfg, latest, fares, errors, started, adults, stamp):
     """Add skiplagged fares to fares[key]["hidden1"] (one-stop tickets) and
     fares[key]["hidden2"] (two-stop tickets) for routes due a check.
@@ -399,7 +406,7 @@ def hidden_search(cfg, latest, fares, errors, started, adults, stamp):
         if ret or opt["checked"] or key in no_skip:
             continue
         for stops in (1, 2):
-            last = (latest.get(key) or {}).get(f"hidden{stops}_checked_at")
+            last = last_try(latest.get(key), f"hidden{stops}")
             if not last or now - datetime.fromisoformat(last) >= SKIP_EVERY:
                 # International endings: always for international trips (a passport is needed
                 # anyway); for domestic trips only if the user turned that on (off by default).
@@ -441,6 +448,8 @@ def hidden_search(cfg, latest, fares, errors, started, adults, stamp):
             continue
         except Exception as e:
             errors.append(f"skiplagged {stops}-stop {dep}: {type(e).__name__}")
+            for r in routes:
+                fares[key_of(*r)][f"hidden{stops}_tried_at"] = stamp  # wait for the next turn, not the next hour
             log(f"  ERROR skiplagged {stops}-stop {dep}: {e}", f"  ERROR in a skiplagged search: {type(e).__name__}")
             continue  # keep each route's previous skiplagged fare rather than claim there is none
         cheaper = 0
@@ -546,7 +555,7 @@ def layover_text(minutes):
 def layover_minutes(ticket):
     """Minutes on the ground between the two flights, or None if the times don't add up."""
     try:
-        (_, land, day1), (off, _, day2) = ticket["times"][0], ticket["times"][1]
+        (_, land, _, day1), (off, _, day2, _) = ticket["times"][0], ticket["times"][1]
         mins = lambda t: int(t[:2]) * 60 + int(t[3:])
         gap = mins(off) - mins(land)
         if day1 and day2 and day1 != day2:
@@ -558,8 +567,8 @@ def layover_minutes(ticket):
 
 def onestop_search(cfg, latest, fares, errors, started, adults, stamp):
     """Add the cheapest realistic one-stop fare to fares[key]["onestop"] for one-way routes.
-    Uses the same results feed as the skiplagged pass, because Google's results page leaves
-    connecting flights out when the route has nonstops."""
+    Reads Google's normal results page, which lists the few cheapest connections (the full
+    results feed used before stopped answering in Dec 2026)."""
     if cfg.get("onestop") is False:
         return
     now = datetime.fromisoformat(stamp)
@@ -570,7 +579,7 @@ def onestop_search(cfg, latest, fares, errors, started, adults, stamp):
         opt = parse_options(opts)
         if ret or key in off:
             continue
-        last = (latest.get(key) or {}).get("onestop_checked_at")
+        last = last_try(latest.get(key), "onestop")
         if not last or now - datetime.fromisoformat(last) >= ONESTOP_EVERY:
             groups[(dep, opt["carry_on"], opt["checked"], opt["adults"] or adults)].append((o, d, dep, ret, opts))
     if not groups:
@@ -583,28 +592,30 @@ def onestop_search(cfg, latest, fares, errors, started, adults, stamp):
 
     for (dep, carry, checked, pax), routes in sorted(groups.items(), key=age):
         origins, dests = sorted({r[0] for r in routes}), sorted({r[1] for r in routes})
-        planned = len(chunks(origins, MAX_AIRPORTS)) * len(chunks(dests, google_flights.FEED_MAX_CITIES))
+        planned = len(chunks(origins, MAX_AIRPORTS)) * len(chunks(dests, MAX_AIRPORTS))
         if planned > left:
             log(f"  1-stop {dep}: waits for the next run (search limit)", "  some 1-stop searches wait for the next run (search limit)")
             continue
         tickets = []
         try:
             for os_ in chunks(origins, MAX_AIRPORTS):
-                for ds in chunks(dests, google_flights.FEED_MAX_CITIES):
+                for ds in chunks(dests, MAX_AIRPORTS):
                     if time.monotonic() - started > TIME_BUDGET_SECONDS:
                         print("  1-stop: out of time; the rest go first next run")
                         return
                     left -= 1
                     try:
-                        found_now = google_flights.feed_search(dep, os_, ds, pax, carry, checked, max_stops=1)
+                        found_now = google_flights.search_connections(dep, os_, ds, pax, carry, checked)
                     except google_flights.Blocked:
                         print("  retrying a 1-stop search")
                         time.sleep(10 + random.random() * 10)
-                        found_now = google_flights.feed_search(dep, os_, ds, pax, carry, checked, max_stops=1)
+                        found_now = google_flights.search_connections(dep, os_, ds, pax, carry, checked)
                     tickets += per_person(found_now, pax)
                     time.sleep(2 + random.random() * 3)
         except Exception as e:
             errors.append(f"1-stop {dep}: {type(e).__name__}")
+            for r in routes:
+                fares[key_of(*r)]["onestop_tried_at"] = stamp
             log(f"  ERROR 1-stop {dep}: {e}", f"  ERROR in a 1-stop search: {type(e).__name__}")
             continue
         found = 0
@@ -702,7 +713,16 @@ BLOCKED_SHARE = 0.5
 QUIET_RETURN = timedelta(days=3)  # a route back within this long after going GONE: no NEW NONSTOP alert
 
 
-def search(only_new=False, travel_day=False, backup=False, everything=False):
+def requested_keys():
+    """The routes picked with "Check these now" on the page (check-now.json; locked like the
+    other data, since the repo is public)."""
+    box = read_json(HERE / "check-now.json", {}).get("routes")
+    if isinstance(box, dict):
+        box = json.loads(vault._open(box))
+    return set(box or [])
+
+
+def search(only_new=False, travel_day=False, backup=False, everything=False, picked=False):
     """Search fares, send alerts, and write this run's results to RESULTS.
     travel_day: the 15-minute check of routes departing today (Eastern), user's request:
     seats can open up during the day. Everything else stays on the hourly check."""
@@ -737,13 +757,19 @@ def search(only_new=False, travel_day=False, backup=False, everything=False):
     gap_since = None
     alerts_out = []
     last_full = (state.get("last_run") or {}).get("at")
-    if not only_new and not travel_day and last_full and now - datetime.fromisoformat(last_full) > HEALTH_STALE:
+    if not only_new and not picked and not travel_day and last_full and now - datetime.fromisoformat(last_full) > HEALTH_STALE:
         last_alert = state.get("last_health_alert")
         if not last_alert or now - datetime.fromisoformat(last_alert) >= HEALTH_ALERT_EVERY:
             gap_since = datetime.fromisoformat(last_full)
 
     routes = build_searches(cfg)
-    if only_new:
+    if picked:  # "Check these now": just those routes; like only_new, it isn't a full check
+        only_new, keys = True, requested_keys()
+        todo = [r for r in routes if key_of(*r) in keys]
+        if not todo:
+            print("None of the requested routes are tracked.")
+            return 0
+    elif only_new:
         todo = [r for r in routes if key_of(*r) not in latest]
     elif travel_day:
         # Every route departing today, including ones with no nonstops; skip any the hourly
@@ -1210,6 +1236,11 @@ def entry(stamp, f, prev=None):
             e[k] = f[k]
         elif "onestop_checked_at" not in f and (prev or {}).get(k) is not None:
             e[k] = prev[k]  # this run didn't look; keep what we had
+    for k in ("onestop_tried_at", "hidden1_tried_at", "hidden2_tried_at"):
+        if f.get(k) or (prev or {}).get(k):
+            e[k] = f.get(k) or prev[k]
+    if e.get("onestop") and datetime.fromisoformat(stamp) - datetime.fromisoformat(e.get("onestop_checked_at") or "2000-01-01T00:00:00+00:00") > ONESTOP_KEEP:
+        del e["onestop"]
     hidden = combined_hidden(f, prev)
     if hidden:
         e["hidden"] = hidden
@@ -1477,7 +1508,7 @@ if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     only_new = "--new" in sys.argv
     if cmd == "search":
-        sys.exit(search(only_new, travel_day="--today" in sys.argv, backup="--backup" in sys.argv, everything="--all" in sys.argv))
+        sys.exit(search(only_new, travel_day="--today" in sys.argv, backup="--backup" in sys.argv, everything="--all" in sys.argv, picked="--picked" in sys.argv))
     if cmd == "merge":
         sys.exit(merge())
     if cmd == "failed":
