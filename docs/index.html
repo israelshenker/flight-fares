@@ -1755,6 +1755,13 @@ function targetSource(w) {  // {price, from: "own" | "date" | "trip", ...} or nu
   return t ? {price: t.price, from: "trip", trip: t.trip} : null;
 }
 const targetFor = w => targetSource(w)?.price || null;
+// The cheapest nonstop an alert looks at: without the airlines it leaves out.
+function fareWithout(w, skip) {
+  const cur = latest[wKey(w)];
+  if (!skip?.length || cur?.price == null) return cur?.price ?? null;
+  const p = Object.entries(cur.airlines || {}).filter(([a]) => !skip.includes(a)).map(x => x[1]);
+  return p.length ? Math.min(...p) : null;
+}
 const isUnder = w => { const t = targetFor(w), p = latest[wKey(w)]?.price; return !!t && p != null && p < t; };
 
 // The bell: gray = no alert, blue = alert set, green = the fare is under it now. Tapping it opens
@@ -2419,6 +2426,11 @@ function alertItems(a) {
     const m = /BELOW \$([\d.]+)/.exec(it.what), reason = m ? "target" : /NEW LOW/.test(it.what) ? "low" : /NEW NONSTOP/.test(it.what) ? "nonstop" : null;
     return reason ? [{key: it.key, reason, fare: "nonstop", price: it.price, ...(m ? {target: +m[1]} : {})}] : [];
   });
+}
+// The cheapest flight without the airlines left out.
+function alertFlight(w, skip) {
+  const cur = latest[wKey(w)], p = fareWithout(w, skip);
+  return (cur?.flights || []).filter(f => f.flight && f.price === p && !skip.includes(f.airline)).sort((x, y) => (x.departs || "").localeCompare(y.departs || ""))[0] || null;
 }
 function reviewRow(w, it, at) {
   const k = wKey(w), cur = latest[k], story = it.fare === "nonstop" ? cur?.story : null;
