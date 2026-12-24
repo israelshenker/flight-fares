@@ -22,7 +22,7 @@
 @media (prefers-color-scheme:dark){:root{--bg:#121214;--card:#1c1c1f;--ink:#f2f2f3;--muted:#9a9aa1;--line:#2c2c31;--up:#f97066;--down:#47cd89;--accent:#8ea8ff;--accent-ink:#10131c;--soft:#23283a;--warn-bg:#3a2a10;--warn-ink:#ffcf85}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-block:calc(62px + env(safe-area-inset-top)) 60px;padding-inline:16px}  /* room for the floating Calendar/List button */
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding-block:calc(20px + env(safe-area-inset-top)) 60px;padding-inline:16px}
 main{max-width:780px;margin:0 auto}
 /* Wider screens (laptops, desktops) get more room, mostly for the calendar; phones keep the narrow layout. */
 @media (min-width:1100px){main{max-width:min(1500px,calc(100vw - 64px))}}
@@ -199,7 +199,9 @@ td.times{color:var(--muted);font-size:13px}
 .sharelink input{flex:1;min-width:220px;font-size:12px}
 /* Calendar/List switch pinned to the top of the screen once the page's own toolbar has scrolled
    away (on phones the bottom edge is often covered by the browser's toolbar). */
-.viewswitch{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top));z-index:6;border-radius:999px;padding:10px 20px;font-size:15px;font-weight:600;box-shadow:0 4px 16px rgba(0,0,0,.25);background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.tabs{position:sticky;top:0;z-index:6;display:flex;gap:4px;margin:14px -16px 0;padding:calc(8px + env(safe-area-inset-top)) 16px 8px;background:var(--bg);border-bottom:1px solid var(--line)}
+.tabs button{flex:1;border-color:transparent;background:none;color:var(--muted);font-weight:600;padding:9px 6px} .tabs button.on{background:var(--accent);color:var(--accent-ink)}
+@media (max-width:560px){.tabs button{font-size:13px;line-height:1.2;padding:7px 3px}}
 </style>
 </head>
 <body>
@@ -413,7 +415,6 @@ td.times{color:var(--muted);font-size:13px}
   </section>
 
   <div id="list"></div>
-  <button class="viewswitch" id="viewSwitch" hidden></button>
   <div class="selbar" id="selBar" hidden>
     <b id="selCount"></b>
     <button class="primary" data-bulk="check">Check these now</button>
@@ -1253,14 +1254,18 @@ function render() {
   $("warnings").innerHTML = warns.map(w => `<div class="warn">${w}</div>`).join("")
     + (extra ? `<div class="small muted" style="margin:6px 0">Google refused ${extra} of the 1-stop / skiplagged lookups on the last check; they'll be tried again in about 6 hours. Nonstop fares aren't affected.</div>` : "");
 
-  renderViewSwitch();
   if (!all.length) {
-    $("list").innerHTML = `<div class="toolbar"><button class="link small" data-recent-alerts="1">Recent alerts</button>${targetsLink()}<button class="link small" data-archived="1">Archived</button></div>`
+    $("list").innerHTML = tabsHtml() + `<div class="toolbar"><button class="link small" data-archived="1">Archived</button></div>`
       + (alertView ? alertHtml() : archiveView ? archiveHtml() : `<div class="panel empty"><h2>Nothing is being tracked</h2><p class="muted">Click <b>+ Add flights</b> to pick airports and dates.</p></div>`);
     return;
   }
+  if (alertView && !selectMode) {  // the two alert tabs stand alone
+    $("list").innerHTML = tabsHtml() + alertHtml();
+    $("selBar").hidden = true;
+    return;
+  }
   if (!watches.length) {
-    $("list").innerHTML = tripFilterHtml() + `<div class="panel empty"><p class="muted">No tracked routes in this trip${dirFilter ? " and direction" : ""}.</p></div>`;
+    $("list").innerHTML = tabsHtml() + tripFilterHtml() + `<div class="panel empty"><p class="muted">No tracked routes in this trip${dirFilter ? " and direction" : ""}.</p></div>`;
     return;
   }
 
@@ -1283,7 +1288,7 @@ function render() {
       <select id="selKind"><option value="">Select by type…</option><option value="plain">No bags, any time</option><option value="bags">With bags</option><option value="times">With a time window</option><option value="alert">With a price alert</option><option value="none">No nonstop found</option><option value="skip">Has a cheaper skiplagged fare</option><option value="one">Has a cheaper 1-stop fare</option></select>
       <button class="link small" data-sel-clear="1">Clear</button></div>`;
   } else {
-    html = `<div class="toolbar">${backToAlert ? `<button class="link small" data-back-alert="1">‹ Back to alert</button>` : ""}<button class="link small" data-recent-alerts="1">Recent alerts</button>${targetsLink()}<button class="link small" data-archived="1">Archived</button><button class="link small" data-compare="1">${compareMode ? "List view" : "Calendar view"}</button><button class="link small" data-select-mode="1">Select routes</button>${compareMode ? "" : `<button class="link small" data-fold-page="${anyOpen ? "collapse" : "expand"}">${anyOpen ? "Collapse all" : "Expand all dates"}</button>`}</div>${tripFilterHtml()}`;
+    html = tabsHtml() + `<div class="toolbar">${backToAlert ? `<button class="link small" data-back-alert="1">‹ Back to alert</button>` : ""}<button class="link small" data-archived="1">Archived</button><button class="link small" data-select-mode="1">Select routes</button>${compareMode ? "" : `<button class="link small" data-fold-page="${anyOpen ? "collapse" : "expand"}">${anyOpen ? "Collapse all" : "Expand all dates"}</button>`}</div>${tripFilterHtml()}`;
   }
   for (const [g, ws] of compareMode && !selectMode ? [] : groups) {  // the calendar replaces the list
     const [dep, ret] = g.split("|");
@@ -1417,8 +1422,7 @@ function render() {
     html += chipList(none, "No nonstop flights found (checked once a day)", true);
   }
   if (compareMode && !selectMode) html += compareHtml(watches);
-  if (alertView && !selectMode) { const end = html.indexOf("</div>") + 6; html = html.slice(0, end) + alertHtml() + html.slice(end); }
-  else if (archiveView && !selectMode) { const end = html.indexOf("</div>") + 6; html = html.slice(0, end) + archiveHtml(); }  // archive replaces the routes below
+  if (archiveView && !selectMode) { const end = html.indexOf("</div>") + 6; html = html.slice(0, end) + archiveHtml(); }  // archive replaces the routes below
   $("list").innerHTML = html;
   topScrollbars();
   for (const box of document.querySelectorAll("[data-partial]")) box.indeterminate = true;
@@ -1452,15 +1456,6 @@ function topScrollbars() {
     wrap.addEventListener("scroll", () => sync(wrap, bar));
   }
 }
-
-// Calendar / list switch that stays in the corner while scrolling (user's request).
-function renderViewSwitch() {
-  const b = $("viewSwitch");
-  b.hidden = selectMode || !tracked().length;  // always floating at the top otherwise (user's choice)
-  b.textContent = compareMode ? "List view" : "Calendar view";
-}
-
-$("viewSwitch").onclick = () => { compareMode = !compareMode; alertView = null; archiveView = null; render(); window.scrollTo({top: 0}); };
 
 // ---------- run status ----------
 // Checks run on the owner's PC (pc_check.py), which looks every 2 minutes for a request. "Check now"
@@ -2141,7 +2136,7 @@ function bulkSkiplagged(on) {
 document.addEventListener("click", e => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
-  if (b.dataset.compare) { compareMode = !compareMode; alertView = null; archiveView = null; render(); window.scrollTo({top: 0}); }
+  if (b.dataset.view) { compareMode = b.dataset.view === "calendar"; bell = null; backToAlert = null; alertView = null; archiveView = null; render(); window.scrollTo({top: 0}); }
   else if (b.dataset.sortDate) { sortDate = sortDate === b.dataset.sortDate ? null : b.dataset.sortDate; render(); }
   else if (b.dataset.selectMode) { selectMode = true; selected.clear(); show(null); render(); }
   else if (b.dataset.selAll) { for (const w of filterByTrip(tracked())) selected.add(wKey(w)); render(); }  // only what the Trip filter shows
@@ -2477,10 +2472,16 @@ function targetsHtml(head) {
     ${days.length ? `<h3 class="revtrip">Whole days</h3>${days.map(x => targetRow(longDate(x.date), `${count(x.ws)}${x.id ? ` · only ${scopeName(x.id)}` : ""}`, x.ws, x.price, dayBell(x.date, x.id, "all"), {date: x.date, id: x.id, all: false}, dayOpen(x.date, x.id, "all"))).join("")}` : ""}
     ${own.length ? `<h3 class="revtrip">Single flights</h3>${own.map(w => targetRow(`${cityOf(w.origin)} to ${cityOf(w.dest)}`, [longDate(w.depart), ...optTags(optsCode(w)), ...(w.muted ? ["muted, so it won't alert"] : [])].join(" · "), [w], +w.alert_below, bellBtn(w, "all"), {key: wKey(w), scope: "one"}, bellOpen(w, "all"))).join("")}` : ""}</div>`;
 }
-const targetsLink = () => { const {trips, days, own} = targetSets(), n = trips.length + days.length + own.length; return `<button class="link small tlink" data-all-targets="1">${BELL} Price alerts${n ? ` (${n})` : ""}</button>`; };
+// Calendar, List, Recent alerts, Price alerts: one row that stays at the top while scrolling.
+function tabsHtml() {
+  const {trips, days, own} = targetSets(), n = trips.length + days.length + own.length;
+  const on = archiveView ? "" : alertView === "targets" ? "targets" : alertView ? "alerts" : compareMode ? "calendar" : "list";
+  const tab = (id, attr, name) => `<button ${attr}${on === id ? ` class="on" aria-current="page"` : ""}>${name}</button>`;
+  return `<nav class="tabs" aria-label="Views">${tab("calendar", 'data-view="calendar"', "Calendar")}${tab("list", 'data-view="list"', "List")}${tab("alerts", 'data-recent-alerts="1"', "Recent alerts")}${tab("targets", 'data-all-targets="1"', `Price alerts${n ? ` (${n})` : ""}`)}</nav>`;
+}
 function alertHtml() {
   const byKey = new Map(tracked().map(w => [wKey(w), w]));
-  const head = title => `<div class="group" style="margin:0"><h2 style="margin:0">${title}</h2><button class="link small" data-close-alert="1">Close</button></div>`;
+  const head = title => `<h2 style="margin:0">${title}</h2>`;
   if (alertView === "targets") return targetsHtml(head);
   if (alertView === "list") {
     const rows = new Map();
