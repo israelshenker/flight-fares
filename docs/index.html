@@ -70,8 +70,8 @@ input[type=number]{width:100px}
 .price{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
 .mid{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-top:8px}
 .spark{color:var(--accent)}
-.price.up{color:var(--up)}
-.price.down{color:var(--down)}
+.price.good{color:var(--down)}
+.mv{display:inline-block;font-size:max(9px,.5em);margin-right:.3em;vertical-align:.12em} .mv.up{color:var(--up)} .mv.down{color:var(--down)}
 .bagnote{margin-top:8px;font-size:13px;color:var(--up)}
 .bagflag{color:var(--up);font-weight:700}
 .movedot{display:inline-block;width:.45em;height:.45em;border-radius:50%;background:#7c3aed;margin-right:.3em;vertical-align:.15em}
@@ -134,14 +134,13 @@ table.grid thead th:first-child,table.grid tbody th{position:sticky;left:0;z-ind
 button.sortdate{border:0;background:none;padding:0;font:inherit;color:inherit;cursor:pointer}
 button.sortdate.on{color:var(--accent);font-weight:650}
 table.grid td a{color:var(--ink);text-decoration:none;font-weight:600}
-table.grid td a.up{color:var(--up)}
-table.grid td a.down{color:var(--down)}
+table.grid td a.good{color:var(--down)}
 table.grid td a.na{color:var(--muted);font-weight:500}
 .nonechip.flash{outline:2px solid var(--accent);outline-offset:2px}
 table.grid td a.gone{color:var(--up);font-weight:650;opacity:.8}
 .wasprice{display:block;font-size:11px;color:var(--muted);text-decoration:line-through}
-table.grid td.best{background:color-mix(in srgb,var(--down) 13%,transparent)}
-table.grid td.best a{text-decoration:underline;text-decoration-color:var(--down);text-underline-offset:3px}
+table.grid td.best{background:color-mix(in srgb,var(--ink) 10%,transparent)}
+table.grid td.best a{text-decoration:underline;text-decoration-color:var(--muted);text-underline-offset:3px}
 .gsk{display:block;font-size:11px;font-weight:600;color:#a21caf;border-radius:4px;padding:0 3px;margin:1px -3px 0}
 .gone1{display:block;font-size:11px;font-weight:600;color:#0369a1;border-radius:4px;padding:0 3px;margin:1px -3px 0}
 @media (prefers-color-scheme:dark){.gone1{color:#7dd3fc}}
@@ -709,7 +708,7 @@ function compareHtml(watches) {
     const skip = skipFare(cur, w)?.price, one = oneFare(cur, w)?.price;
     const old = r[w.depart]?.na ? null : r[w.depart];
     const lower = (a, b) => a == null ? b : b == null ? a : Math.min(a, b);
-    if (!old || cur.price < old.price) r[w.depart] = {price: cur.price, key: wKey(w), airline: cur.airline, skip: lower(skip, old?.skip), one: lower(one, old?.one), cls: moveClass(cur), dot: moveDot(cur), tip: moveTitle(cur, w), bag: bagNote(cur)};
+    if (!old || cur.price < old.price) r[w.depart] = {price: cur.price, key: wKey(w), airline: cur.airline, skip: lower(skip, old?.skip), one: lower(one, old?.one), cls: moveClass(cur), dot: moveMark(cur), tip: moveTitle(cur, w), bag: bagNote(cur)};
     else { old.skip = lower(skip, old.skip); old.one = lower(one, old.one); }
     rows.set(`${w.origin}-${w.dest}`, r);
   }
@@ -1178,8 +1177,11 @@ function dayMoves(cur) {
   return {base: base[1], moves, prices: t.map(p => p[1]), high: Math.max(...prices), low: Math.min(...prices),
           full: base[0].slice(0, 19) <= cutoff, hours: Math.max(1, Math.round((Date.parse(cur.checked_at) - Date.parse(base[0])) / 36e5))};
 }
-const moveClass = cur => { const m = dayMoves(cur); return !m || m.base == null || m.base === cur.price ? "" : cur.price > m.base ? " up" : " down"; };
+// Green = a good price for that route (tracker's price story). A small arrow says which way it moved.
+const moveClass = cur => cur?.price != null && cur.story?.good ? " good" : "";
+const moveArrow = cur => { const m = dayMoves(cur); return !m || m.base == null || m.base === cur.price ? "" : cur.price > m.base ? `<span class="mv up" role="img" aria-label="Up">▲</span>` : `<span class="mv down" role="img" aria-label="Down">▼</span>`; };
 const moveDot = cur => { const m = dayMoves(cur); return m && m.moves > (m.base !== cur.price ? 1 : 0) ? `<span class="movedot"></span>` : ""; };
+const moveMark = cur => moveDot(cur) + moveArrow(cur);
 function dayBadge(cur, w) {
   const m = dayMoves(cur);
   if (!m || m.base == null || m.base === cur.price) return "";
@@ -1292,7 +1294,7 @@ function render() {
     if (dayFolded) {
       const best = priced[0];
       html += `<div class="card compact"><div class="daysum">${best
-        ? `<span><span class="lbl">Lowest </span><b class="price${moveClass(best.cur)}" style="font-size:18px" title="${esc(moveTitle(best.cur, best.w))}">${moveDot(best.cur)}$${best.cur.price}</b></span><b>${esc(best.w.origin)} → ${esc(best.w.dest)}</b>${cheapestShort(best.cur)}${(() => {
+        ? `<span><span class="lbl">Lowest </span><b class="price${moveClass(best.cur)}" style="font-size:18px" title="${esc(moveTitle(best.cur, best.w))}">${moveMark(best.cur)}$${best.cur.price}</b></span><b>${esc(best.w.origin)} → ${esc(best.w.dest)}</b>${cheapestShort(best.cur)}${(() => {
           const sk = ws.map(w => ({w, h: skipFare(latest[wKey(w)], w)})).filter(x => x.h).sort((a, b) => a.h.price - b.h.price)[0];
           if (!sk) return "";
           // Always show the date's cheapest skiplagged fare; name its route when it isn't the route above.
@@ -1309,7 +1311,7 @@ function render() {
       if (selectMode || !folded.openRoutes.has(k)) {
         html += `<article class="card compact"><div class="cline">
           ${selectMode ? `<input type="checkbox" class="sel" data-sel="${esc(k)}" aria-label="Select ${esc(w.origin)} to ${esc(w.dest)}"${selected.has(k) ? " checked" : ""}>` : `<button class="fold" data-fold="${esc(k)}" aria-expanded="false" title="Show details">▸</button>`}<span class="route">${esc(w.origin)} <span class="arrow">→</span> ${esc(w.dest)}</span>
-          <span class="rest" title="${esc(cheapestFlights(cur))}">${tags}${cheapestShort(cur).replace('class="oneline"', 'class="flights"')}</span>${skipFare(cur, w) ? `<span class="skip">skiplagged $${skipFare(cur, w).price}</span>` : ""}${oneFare(cur, w) ? `<span class="stop1">1 stop $${oneFare(cur, w).price}</span>` : ""}${oneWays(cur) ? `<span class="skip ow">2 one-ways $${oneWays(cur).total}</span>` : ""}<span class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</span>${selectMode ? "" : bellBtn(w, "card", true)}
+          <span class="rest" title="${esc(cheapestFlights(cur))}">${tags}${cheapestShort(cur).replace('class="oneline"', 'class="flights"')}</span>${skipFare(cur, w) ? `<span class="skip">skiplagged $${skipFare(cur, w).price}</span>` : ""}${oneFare(cur, w) ? `<span class="stop1">1 stop $${oneFare(cur, w).price}</span>` : ""}${oneWays(cur) ? `<span class="skip ow">2 one-ways $${oneWays(cur).total}</span>` : ""}<span class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveMark(cur)}$${cur.price}</span>${selectMode ? "" : bellBtn(w, "card", true)}
         </div>${selectMode ? "" : bellOpen(w, "card")}</article>`;
         continue;
       }
@@ -1329,7 +1331,7 @@ function render() {
           <div><div class="route"><button class="fold" data-fold="${esc(k)}" aria-expanded="true" title="Show just the lowest fare">▾</button>${esc(w.origin)} <span class="arrow">→</span> ${esc(w.dest)}</div>
             ${tags ? `<div class="tags">${tags}</div>` : ""}
             <div class="muted small">checked ${esc(ago(cur.checked_at))} · <a class="gf" href="${googleLink(w)}" target="_blank" rel="noopener" title="The same nonstop search the tracker runs">Google Flights: nonstop ↗</a>${(() => { const f = !w.return && cheapestFlight(cur), u = f && bookLink(w, f.flight); return u ? ` · <a class="gf" href="${u}" target="_blank" rel="noopener" title="Opens this flight's booking page: pick the airline's fare, then Continue to the airline's checkout"><b>Book ${esc(f.airline)} ${esc(flightLabel(f.flight))} ↗</b></a>` : ""; })()} · <a class="gf" href="${skiplaggedLink(w)}" target="_blank" rel="noopener">Skiplagged ↗</a></div></div>
-          <div class="right"><div class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</div><div class="muted small">${esc(cur.airline)}</div>${bellBtn(w, "card")}</div>
+          <div class="right"><div class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveMark(cur)}$${cur.price}</div><div class="muted small">${esc(cur.airline)}</div>${bellBtn(w, "card")}</div>
         </div>${bellOpen(w, "card")}
         ${(() => {
           const ow = oneWays(cur);
