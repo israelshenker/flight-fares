@@ -108,6 +108,17 @@ ol li{margin-bottom:6px}
 .revprice{font-size:22px;font-weight:600;line-height:1.2} .revprice.good{color:var(--down)}
 .revstat{font-weight:600} .revstat.good{color:var(--down)}
 .revstat::after{content:"."}
+.bell{display:inline-flex;align-items:center;gap:5px;flex:none;font-size:13px;padding:3px 9px;color:var(--muted);white-space:nowrap}
+.bell.on{color:var(--accent);background:var(--soft);border-color:var(--accent)}
+.bell.under,.gbell.under{color:var(--down)} .bell.under{border-color:var(--down);background:color-mix(in srgb,var(--down) 10%,transparent)}
+.right .bell{margin-top:6px}
+@media (max-width:560px){.cline .bell span{display:none}}
+.gbell{color:var(--accent);margin-left:3px} .gbell svg{width:12px;height:12px;vertical-align:-1px}
+.tripbells{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:10px 0 0}
+.bellpanel{border:1px solid var(--accent);border-radius:12px;padding:12px 14px;margin:10px 0 4px;white-space:normal;background:var(--card)}
+.bellpanel p{margin:6px 0}
+.bellprice{font-weight:600} .bellpanel .bellbox{width:90px;font-size:18px;font-weight:600;padding:4px 8px}
+.bellslide{display:block;width:100%;margin:14px 0 4px;accent-color:var(--accent)}
 .revbtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .revbtns button,.btnlink{font-size:14px;padding:5px 12px}
 .btnlink{display:inline-block;border-radius:9px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-ink);text-decoration:none}
@@ -320,8 +331,6 @@ td.times{color:var(--muted);font-size:13px}
     </div>
     <div class="row">
       <label class="f">Passengers <select id="editAdults"><option value="0">Settings number</option><option value="1">1 passenger</option><option value="2">2 passengers</option><option value="3">3 passengers</option><option value="4">4 passengers</option><option value="5">5 passengers</option><option value="6">6 passengers</option><option value="7">7 passengers</option><option value="8">8 passengers</option><option value="9">9 passengers</option></select></label>
-      <label class="f">Alert me when the fare drops below ($ per person, optional) <input type="number" id="editBelow" min="1" step="1" placeholder="none"></label>
-      <label class="inline small" style="align-self:end"><input type="checkbox" id="editBook"> Create one-click booking when it drops below this price</label>
     </div>
     <div class="row"><label class="inline small"><input type="checkbox" id="editAll"> <span id="editAllLabel"></span></label></div>
     <div class="row"><label class="inline small"><input type="checkbox" id="editKeep" checked> Keep the price history when bags or times change</label></div>
@@ -676,8 +685,10 @@ let sortBest = false;  // calendar: sort by best price (skiplagged when cheaper)
 // "Compare dates": one row per route, one column per date, cheapest tracked nonstop in each cell.
 function compareHtml(watches) {
   const rows = new Map();  // "O-D" -> {date: {price, key, airline, skip}}
+  const bells = {};  // "O-D|date" -> {on, under}: any version of the fare with a price alert
   for (const w of watches) {
     if (w.return) continue;
+    if (targetFor(w)) { const b = bells[`${w.origin}-${w.dest}|${w.depart}`] ||= {under: false, t: targetFor(w)}; b.under ||= isUnder(w); }
     const cur = latest[wKey(w)];
     if (!cur) continue;  // not checked yet: the cell stays "—"
     const r = rows.get(`${w.origin}-${w.dest}`) || {};
@@ -702,7 +713,7 @@ function compareHtml(watches) {
   const tables = [["From Florida", [...rows].filter(([k]) => fromFL(k))],
                   ["To Florida", [...rows].filter(([k]) => !fromFL(k) && toFL(k))],
                   ["Elsewhere", [...rows].filter(([k]) => !fromFL(k) && !toFL(k))]];
-  let out = `<p class="small muted" style="margin:10px 0 0">Cheapest nonstop of the versions you track, per route and date. Green: the route's cheapest date. Purple: its cheapest skiplagged fare. Blue: a cheaper 1-stop fare. Tap a date to sort by it; tap a fare to open that route.</p>
+  let out = `<p class="small muted" style="margin:10px 0 0">Cheapest nonstop of the versions you track, per route and date. Green: the route's cheapest date. Purple: its cheapest skiplagged fare. Blue: a cheaper 1-stop fare. A bell marks a price alert, green when the fare is under it. Tap a date to sort by it; tap a fare to open that route and set its alert.</p>
     <div class="row" style="align-items:center;margin:10px 0 0"><span class="small muted">Sort by</span><div class="seg">
       <label><input type="radio" name="sortby" value="nonstop"${sortBest ? "" : " checked"}>Nonstop</label>
       <label><input type="radio" name="sortby" value="best"${sortBest ? " checked" : ""}>Best price</label>
@@ -734,12 +745,13 @@ function compareHtml(watches) {
         const skips = Object.values(r).map(c => c.skip && c.skip < c.price ? c.skip : null).filter(Boolean);
         const skipMin = Math.min(...skips), manySkips = skips.length > 1;
         return `<tr><th scope="row">${esc(route.replace("-", " → "))}</th>${dates.map(d => {
-          const c = r[d];
+          const c = r[d], bl = bells[`${route}|${d}`];
+          const mark = bl ? `<span class="gbell${bl.under ? " under" : ""}" role="img" aria-label="${bl.under ? "Under its alert price" : "Has a price alert"}" title="${bl.under ? "Under its alert price" : "Has a price alert"} ($${bl.t})">${BELL}</span>` : "";
           if (!c) return `<td class="num muted">—</td>`;
-          if (c.na && c.gone) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="gone" title="${esc(`Had nonstop fares${c.gone.at ? " until " + when(c.gone.at) : ""} (last $${c.gone.price}${c.gone.low ? `, lowest $${c.gone.low}` : ""}); none found on the latest check`)}">GONE</a>${c.gone.price != null ? `<span class="wasprice">$${c.gone.price}</span>` : ""}</td>`;
-          if (c.na) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="na" title="Tracked, but no nonstop flights were found on the latest check">N/A</a></td>`;
+          if (c.na && c.gone) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="gone" title="${esc(`Had nonstop fares${c.gone.at ? " until " + when(c.gone.at) : ""} (last $${c.gone.price}${c.gone.low ? `, lowest $${c.gone.low}` : ""}); none found on the latest check`)}">GONE</a>${c.gone.price != null ? `<span class="wasprice">$${c.gone.price}</span>` : ""}${mark}</td>`;
+          if (c.na) return `<td class="num"><a href="#r=${encodeURIComponent(c.key)}" class="na" title="Tracked, but no nonstop flights were found on the latest check">N/A</a>${mark}</td>`;
           const sk = c.skip && c.skip < c.price ? c.skip : null;
-          return `<td class="num${many && c.price === min ? " best" : ""}"><a href="#r=${encodeURIComponent(c.key)}" title="${esc([c.airline, c.tip, c.bag].filter(Boolean).join(" · "))}" class="${c.cls.trim()}">${c.dot}$${c.price}${c.bag ? '<span class="bagflag">*</span>' : ""}</a>${sk ? `<span class="gsk${manySkips && sk === skipMin ? " best" : ""}">skip $${sk}</span>` : ""}${c.one && c.one < c.price ? `<span class="gone1">1 stop $${c.one}</span>` : ""}</td>`;
+          return `<td class="num${many && c.price === min ? " best" : ""}"><a href="#r=${encodeURIComponent(c.key)}" title="${esc([c.airline, c.tip, c.bag].filter(Boolean).join(" · "))}" class="${c.cls.trim()}">${c.dot}$${c.price}${c.bag ? '<span class="bagflag">*</span>' : ""}</a>${mark}${sk ? `<span class="gsk${manySkips && sk === skipMin ? " best" : ""}">skip $${sk}</span>` : ""}${c.one && c.one < c.price ? `<span class="gone1">1 stop $${c.one}</span>` : ""}</td>`;
         }).join("")}</tr>`;
       }).join("")}</tbody></table></div>`;
   }
@@ -793,7 +805,7 @@ function tripFilterHtml() {
   return `<div class="tripfilter"><label class="small muted" for="tripFilter">Trip</label>
     <select id="tripFilter"><option value="">All routes</option>${ts.map(t => `<option value="${esc(t.id)}"${t.id === tripFilter ? " selected" : ""}>${esc(t.name)}${t.person ? ` · ${esc(t.person)}` : ""}</option>`).join("")}<option value="none"${tripFilter === "none" ? " selected" : ""}>Not in a trip</option></select>
     ${tripFilter && tripFilter !== "none" ? `<label class="small muted" for="dirFilter">Direction</label><select id="dirFilter"><option value="">Both</option><option value="going"${dirFilter === "going" ? " selected" : ""}>Going</option><option value="back"${dirFilter === "back" ? " selected" : ""}>Returning</option></select>${goingSelect(tripById(tripFilter), 'id="tripGoingSel" title="Which way is Going for this trip"')}` : ""}
-    <button class="link small" data-open-trips="1">Trips…</button></div>${shareBarHtml()}${tripBestHtml()}`;
+    <button class="link small" data-open-trips="1">Trips…</button></div>${shareBarHtml()}${tripBellsHtml()}${tripBestHtml()}`;
 }
 // With a trip picked: the cheapest round trip, flights for everyone plus the rental car, with
 // its own Nonstop / Best price switch and optional fixed dates.
@@ -992,6 +1004,8 @@ $("btnSaveTrips").onclick = () => {
         if (t.car && (t.car.day || t.car.oneway || Object.keys(t.car.at || {}).length)) x.car = t.car;
         if (t.skiplagged) x.skiplagged = true;
         if (t.share) x.share = t.share;
+        const alert = (c.trips || []).find(y => y.id === t.id)?.alert;  // set with the trip's bells, not here
+        if (alert) x.alert = alert;
         // Friends removed here stop getting emails at the next check; keep only ids still signed up.
         const rm = (t.remove_subs || []).filter(id => subscribers.subs?.[id]);
         if (rm.length) x.remove_subs = rm;
@@ -1179,9 +1193,9 @@ const isGone = cur => cur && cur.price == null && (cur.last_price != null || cur
 // A route's tags: bags/times/passengers, its alert and booking settings (with alerts on), its trips.
 function tagsHtml(w, cur, alerts = true) {
   const target = alerts && targetFor(w);
-  return [...optTags(optsCode(w)), ...(target ? [`Alert below $${target}`] : []), ...(target && w.book ? ["One-click booking"] : []),
+  return [...optTags(optsCode(w)), ...(target && w.book ? ["One-click booking"] : []),
     ...(alerts && w.no_skiplagged ? ["No skiplagged"] : []), ...(w.trips || []).map(id => "Trip: " + tripName(id)).filter(t => t !== "Trip: ")]
-    .map(t => `<span class="tag${t.startsWith("Alert") && cur?.price < target ? " hit" : ""}${t.startsWith("Trip: ") ? " trip" : ""}">${esc(t)}</span>`).join("");
+    .map(t => `<span class="tag${t.startsWith("Trip: ") ? " trip" : ""}">${esc(t)}</span>`).join("");
 }
 function goneInfo(key, cur) {
   let price = cur.last_price ?? null, at = cur.last_seen_at ?? null;
@@ -1287,8 +1301,8 @@ function render() {
       if (selectMode || !folded.openRoutes.has(k)) {
         html += `<article class="card compact"><div class="cline">
           ${selectMode ? `<input type="checkbox" class="sel" data-sel="${esc(k)}" aria-label="Select ${esc(w.origin)} to ${esc(w.dest)}"${selected.has(k) ? " checked" : ""}>` : `<button class="fold" data-fold="${esc(k)}" aria-expanded="false" title="Show details">▸</button>`}<span class="route">${esc(w.origin)} <span class="arrow">→</span> ${esc(w.dest)}</span>
-          <span class="rest" title="${esc(cheapestFlights(cur))}">${tags}${cheapestShort(cur).replace('class="oneline"', 'class="flights"')}</span>${skipFare(cur, w) ? `<span class="skip">skiplagged $${skipFare(cur, w).price}</span>` : ""}${oneFare(cur, w) ? `<span class="stop1">1 stop $${oneFare(cur, w).price}</span>` : ""}${oneWays(cur) ? `<span class="skip ow">2 one-ways $${oneWays(cur).total}</span>` : ""}<span class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</span>
-        </div></article>`;
+          <span class="rest" title="${esc(cheapestFlights(cur))}">${tags}${cheapestShort(cur).replace('class="oneline"', 'class="flights"')}</span>${skipFare(cur, w) ? `<span class="skip">skiplagged $${skipFare(cur, w).price}</span>` : ""}${oneFare(cur, w) ? `<span class="stop1">1 stop $${oneFare(cur, w).price}</span>` : ""}${oneWays(cur) ? `<span class="skip ow">2 one-ways $${oneWays(cur).total}</span>` : ""}<span class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</span>${selectMode ? "" : bellBtn(w, "card", true)}
+        </div>${selectMode ? "" : bellOpen(w, "card")}</article>`;
         continue;
       }
       const {lows, changes} = replayLog(w, log);  // each airline's fare and the lowest fare over time
@@ -1307,8 +1321,8 @@ function render() {
           <div><div class="route"><button class="fold" data-fold="${esc(k)}" aria-expanded="true" title="Show just the lowest fare">▾</button>${esc(w.origin)} <span class="arrow">→</span> ${esc(w.dest)}</div>
             ${tags ? `<div class="tags">${tags}</div>` : ""}
             <div class="muted small">checked ${esc(ago(cur.checked_at))} · <a class="gf" href="${googleLink(w)}" target="_blank" rel="noopener" title="The same nonstop search the tracker runs">Google Flights: nonstop ↗</a>${(() => { const f = !w.return && cheapestFlight(cur), u = f && bookLink(w, f.flight); return u ? ` · <a class="gf" href="${u}" target="_blank" rel="noopener" title="Opens this flight's booking page: pick the airline's fare, then Continue to the airline's checkout"><b>Book ${esc(f.airline)} ${esc(flightLabel(f.flight))} ↗</b></a>` : ""; })()} · <a class="gf" href="${skiplaggedLink(w)}" target="_blank" rel="noopener">Skiplagged ↗</a></div></div>
-          <div class="right"><div class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</div><div class="muted small">${esc(cur.airline)}</div></div>
-        </div>
+          <div class="right"><div class="price${moveClass(cur)}" title="${esc(moveTitle(cur, w))}">${moveDot(cur)}$${cur.price}</div><div class="muted small">${esc(cur.airline)}</div>${bellBtn(w, "card")}</div>
+        </div>${bellOpen(w, "card")}
         ${(() => {
           const ow = oneWays(cur);
           if (!ow) return "";
@@ -1328,7 +1342,7 @@ function render() {
         ${bagNote(cur) ? `<div class="bagnote">⚠ ${esc(bagNote(cur))}</div>` : ""}
         <div class="tablewrap"><table class="airlines"><thead><tr><th>Airline</th><th class="num">Lowest fare</th><th>Departs at that fare</th></tr></thead><tbody>${airlines}</tbody></table></div>
         <div class="mid">${sparkline(lows)}<span class="muted small">${lowHigh}</span>${badge}
-          <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="stop" data-edit="${esc(k)}">Edit bags, times, alert</button><button class="stop" data-stop="${esc(k)}">Stop tracking</button></span></div>
+          <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="stop" data-edit="${esc(k)}">Edit bags, times</button><button class="stop" data-stop="${esc(k)}">Stop tracking</button></span></div>
         ${cur.flights?.length && !parseOpts(optsCode(w)).flight ? `<details><summary>All ${cur.flights.length} nonstop flight${cur.flights.length > 1 ? "s" : ""}</summary><div class="tablewrap"><table>
           <thead><tr><th>Departs</th><th>Flight</th><th class="num">Fare</th><th></th></tr></thead><tbody>${cur.flights.map(f => {
             const tracked_ = all.some(x => x.origin === w.origin && x.dest === w.dest && x.depart === w.depart && (x.return || "") === (w.return || "") && parseOpts(optsCode(x)).flight === f.flight && !!x.carry_on === !!w.carry_on && +(x.checked || 0) === +(w.checked || 0));
@@ -1343,8 +1357,8 @@ function render() {
       </article>`;
     }
     const chipList = (list, label, stopAll, extra = () => "") => list.length ? `<div class="card none"><div class="group" style="margin:0 0 6px"><span class="muted small">${label} (${list.length})</span>${
-      stopAll ? `<button class="link small" data-stop-none="${esc(g)}">Stop all ${list.length} with no nonstops</button>` : ""}</div><div class="nonelist">${
-      list.map(w => `<span class="nonechip">${selectMode ? `<input type="checkbox" class="sel" data-sel="${esc(wKey(w))}"${selected.has(wKey(w)) ? " checked" : ""}>` : ""}${esc(w.origin)} → ${esc(w.dest)}${optTags(optsCode(w)).length ? ` <small>(${esc(optTags(optsCode(w)).join(", "))})</small>` : ""} <a href="${googleLink(w)}" target="_blank" rel="noopener" title="Open on Google Flights">↗</a> <a href="${skiplaggedLink(w)}" target="_blank" rel="noopener" title="Open on Skiplagged">S↗</a>${extra(w)}<button title="Edit bags, times, alert" aria-label="Edit ${esc(w.origin)} to ${esc(w.dest)}" data-edit="${esc(wKey(w))}">✎</button><button title="Stop tracking" aria-label="Stop tracking ${esc(w.origin)} to ${esc(w.dest)}" data-stop="${esc(wKey(w))}">×</button></span>`).join("")}</div></div>` : "";
+      stopAll ? `<button class="link small" data-stop-none="${esc(g)}">Stop all ${list.length} with no nonstops</button>` : ""}</div>${list.map(w => bellOpen(w, "chip")).join("")}<div class="nonelist">${
+      list.map(w => `<span class="nonechip">${selectMode ? `<input type="checkbox" class="sel" data-sel="${esc(wKey(w))}"${selected.has(wKey(w)) ? " checked" : ""}>` : ""}${esc(w.origin)} → ${esc(w.dest)}${optTags(optsCode(w)).length ? ` <small>(${esc(optTags(optsCode(w)).join(", "))})</small>` : ""} <a href="${googleLink(w)}" target="_blank" rel="noopener" title="Open on Google Flights">↗</a> <a href="${skiplaggedLink(w)}" target="_blank" rel="noopener" title="Open on Skiplagged">S↗</a>${extra(w)}${selectMode ? "" : bellBtn(w, "chip", true)}<button title="Edit bags, times" aria-label="Edit ${esc(w.origin)} to ${esc(w.dest)}" data-edit="${esc(wKey(w))}">✎</button><button title="Stop tracking" aria-label="Stop tracking ${esc(w.origin)} to ${esc(w.dest)}" data-stop="${esc(wKey(w))}">×</button></span>`).join("")}</div></div>` : "";
     // No Longer Available routes, opened (user: no way to see the history once a fare is gone):
     // a card with the last fares, the price line and the full change log. Closed = a chip below.
     for (const w of gone.filter(w => !selectMode && folded.openRoutes.has(wKey(w)))) {
@@ -1360,13 +1374,13 @@ function render() {
           <div><div class="route"><button class="fold" data-fold="${esc(k)}" aria-expanded="true" title="Close">▾</button>${esc(w.origin)} <span class="arrow">→</span> ${esc(w.dest)}</div>
             ${tags ? `<div class="tags">${tags}</div>` : ""}
             <div class="muted small">checked ${esc(ago(cur.checked_at))} · <a class="gf" href="${googleLink(w)}" target="_blank" rel="noopener">Google Flights: nonstop ↗</a> · <a class="gf" href="${skiplaggedLink(w)}" target="_blank" rel="noopener">Skiplagged ↗</a></div></div>
-          <div class="right"><div class="price" style="color:var(--up)">GONE</div><div class="muted small">${info.price != null ? `last $${esc(info.price)}` : ""}${info.at ? ` · until ${esc(when(info.at))}` : ""}</div></div>
-        </div>
+          <div class="right"><div class="price" style="color:var(--up)">GONE</div><div class="muted small">${info.price != null ? `last $${esc(info.price)}` : ""}${info.at ? ` · until ${esc(when(info.at))}` : ""}</div>${bellBtn(w, "card")}</div>
+        </div>${bellOpen(w, "card")}
         <div class="muted small" style="margin-top:6px">No nonstop flights on the latest check. Still checked every hour; if they come back you'll get an alert.</div>
         ${h ? `<div class="skiprow"><span class="skip">Skiplagged</span> <b>$${h.price}</b> · ${esc(h.airline)} ${esc(timeLabel(h.departs))} · ticket to <b>${esc(CITY[h.final] ? `${CITY[h.final]} (${h.final})` : h.final)}</b> · <a href="${ticketLink(w, h)}" target="_blank" rel="noopener">see this ticket on Google Flights ↗</a></div>` : ""}
         ${airlines ? `<div class="tablewrap"><table class="airlines"><thead><tr><th>Airline</th><th class="num">Last fare before it went</th></tr></thead><tbody>${airlines}</tbody></table></div>` : ""}
         <div class="mid">${sparkline(lows)}<span class="muted small">${seen.length ? `Low $${Math.min(...seen)} · High $${Math.max(...seen)} while it had fares` : ""}</span>
-          <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="stop" data-edit="${esc(k)}">Edit bags, times, alert</button><button class="stop" data-stop="${esc(k)}">Stop tracking</button></span></div>
+          <span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap"><button class="stop" data-edit="${esc(k)}">Edit bags, times</button><button class="stop" data-stop="${esc(k)}">Stop tracking</button></span></div>
         <details data-key="${esc(k)}" open><summary>Price history</summary><div class="tablewrap"><table>
           <thead><tr><th>Changed (Eastern)</th><th>Airline</th><th class="num">New fare</th></tr></thead>
           <tbody>${rows || `<tr><td colspan="3" class="muted">No changes saved.</td></tr>`}</tbody></table></div></details>
@@ -1584,8 +1598,6 @@ function openEdit(key) {
   $("editChecked").value = String(o.checked);
   $("editFrom").value = String(o.time_from);
   $("editTo").value = String(o.time_to);
-  $("editBelow").value = targetFor(w) ?? "";
-  $("editBook").checked = !!w.book;
   $("editTimeLabel").textContent = w.return ? "Outbound flight leaving between" : "Leaving between";
   const sameDay = onDay(w.depart, w.return || "").length;
   $("editAll").checked = false;
@@ -1601,7 +1613,6 @@ $("btnSaveEdit").onclick = () => {
   let from = +$("editFrom").value, to = +$("editTo").value;
   if (to <= from) to = 24;
   const carry = $("editCarry").checked ? 1 : 0, checked = +$("editChecked").value, pax = +$("editAdults").value;
-  const below = +$("editBelow").value > 0 ? Math.round(+$("editBelow").value) : null, book = $("editBook").checked;
   const all = $("editAll").checked && !$("editAll").closest(".row").hidden;
   const keep = $("editKeep").checked;
   if (!needToken(() => { show("editPanel"); $("btnSaveEdit").click(); })) return;
@@ -1612,13 +1623,11 @@ $("btnSaveEdit").onclick = () => {
       for (const x of c.watches) {
         if (!matches(x)) continue;
         const before = optsCode(x);
-        for (const f of ["carry_on", "checked", "time_from", "time_to", "adults", "alert_below", "book"]) delete x[f];
+        for (const f of ["carry_on", "checked", "time_from", "time_to", "adults"]) delete x[f];
         if (carry) x.carry_on = carry;
         if (pax) x.adults = pax;
         if (checked) x.checked = checked;
         if (from > 0 || to < 24) { x.time_from = from; x.time_to = to; }
-        if (below) x.alert_below = below;
-        if (below && book) x.book = true;
         if (optsCode(x) !== before) {
           // history_from: earlier settings of this route, each used until a moment in time.
           if (keep) x.history_from = [...(x.history_from || []), {opts: before, until: new Date().toISOString()}];
@@ -1702,10 +1711,172 @@ $("btnDoAdd").onclick = () => {
 };
 
 // ---------- price alert per route ----------
-function targetFor(w) {
+// A flight's own alert price wins; otherwise its trip's for that direction (trip.alert: {going, back};
+// in several trips, the highest). Same rule as tracker.py target_for().
+let tripWays = {cfg: null, map: new Map()};  // trip id -> tripGoing() of its flights, per loaded config
+function tripWay(w, t) {
+  if (tripWays.cfg !== config) tripWays = {cfg: config, map: new Map()};
+  if (!tripWays.map.has(t.id)) tripWays.map.set(t.id, tripGoing(tracked().filter(x => (x.trips || []).includes(t.id)), t));
+  return tripWays.map.get(t.id).get(wKey(w)) === false ? "back" : "going";
+}
+const tripTargets = w => tripsOf().filter(t => t.alert && (w.trips || []).includes(t.id))
+  .map(t => ({trip: t, price: +t.alert[tripWay(w, t)] || 0})).filter(x => x.price).sort((x, y) => y.price - x.price);
+const targetFor = w => +w.alert_below || tripTargets(w)[0]?.price || null;
+const isUnder = w => { const t = targetFor(w), p = latest[wKey(w)]?.price; return !!t && p != null && p < t; };
+
+// The bell: gray = no alert, blue = alert set, green = the fare is under it now. Tapping it opens
+// the price picker right there. bell: {key} or {trip, way}, place, value (as typed), scope, book, msg.
+let bell = null;
+const BELL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3a6 6 0 0 0-6 6v4l-2 4h16l-2-4V9a6 6 0 0 0-6-6zM10 20a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+function bellBtn(w, place, short) {
+  const t = targetFor(w), k = wKey(w), open = bell?.key === k && bell.place === place;
+  return `<button class="bell${isUnder(w) ? " under" : t ? " on" : ""}" data-bell="${esc(k)}" data-place="${place}" aria-expanded="${open}" aria-label="${t ? `Price alert under $${t}. Change it` : "Add a price alert"}" title="${t ? `Alerts you when the fare drops under $${t}${isUnder(w) ? " (it's under now)" : ""}` : "Add a price alert"}">${BELL}${t ? `<span>Under $${t}</span>` : short ? "" : "<span>Add alert</span>"}</button>`;
+}
+function tripBellsHtml() {
+  const t = tripById(tripFilter);
+  if (!t) return "";
+  const legs = tracked().filter(w => (w.trips || []).includes(t.id));
+  const ways = [["going", "Going"], ["back", "Returning"]].filter(([way]) => t.alert?.[way] || legs.some(w => tripWay(w, t) === way));
+  if (!ways.length) return "";
+  return `<div class="tripbells"><span class="muted small">Alert me about any flight, per person:</span>${ways.map(([way, name]) => {
+    const p = t.alert?.[way], open = bell?.trip === t.id && bell.way === way;
+    return `<span class="small">${name} <button class="bell${p ? " on" : ""}" data-trip-bell="${way}" aria-expanded="${open}" aria-label="${p ? `${name}: price alert under $${p}. Change it` : `${name}: add a price alert`}">${BELL}${p ? `Under $${p}` : "Add alert"}</button></span>`;
+  }).join("")}</div>${bell?.trip === t.id ? bellPanel() : ""}`;
+}
+// The flights a bell's choice covers.
+function bellFlights() {
+  if (bell.trip) { const t = tripById(bell.trip); return t ? tracked().filter(w => (w.trips || []).includes(t.id) && tripWay(w, t) === bell.way) : []; }
+  const w = tracked().find(x => wKey(x) === bell.key);
+  return !w ? [] : bell.scope === "route" ? sameRoute(w) : [w];
+}
+const sameRoute = w => tracked().filter(x => x.origin === w.origin && x.dest === w.dest && !x.return === !w.return && optsCode(x) === optsCode(w));
+// Each flight's cheapest nonstop over time, [[ms, price]], from the change log.
+let trailCache = {log: null, map: new Map()};
+function fareTrail(w) {
+  if (trailCache.log !== history) trailCache = {log: history, rows: groupLog(history), map: new Map()};
   const k = wKey(w);
-  const found = config.watches.find(x => wKey(x) === k && x.alert_below);
-  return found ? +found.alert_below : null;
+  if (!trailCache.map.has(k)) {
+    const fares = {}, out = [];
+    for (const h of trailCache.rows[k] || []) {
+      if (h.price != null) fares[h.airline] = h.price; else if (h.airline) delete fares[h.airline]; else for (const a in fares) delete fares[a];
+      const at = Date.parse(h.at), low = Object.keys(fares).length ? Math.min(...Object.values(fares)) : null;
+      if (out.length && out.at(-1)[0] === at) out.at(-1)[1] = low; else out.push([at, low]);
+    }
+    trailCache.map.set(k, out);
+  }
+  return trailCache.map.get(k);
+}
+// Checks in the last 14 days (or since tracking began) that would have sent an alert at this price.
+function wouldAlert(ws, target) {
+  const times = new Set(), from = Date.now() - 14 * 864e5;
+  let first = Infinity;
+  for (const w of ws) {
+    let prev = null;
+    for (const [at, p] of fareTrail(w)) {
+      first = Math.min(first, at);
+      if (p == null) continue;
+      if (at >= from && prev != null && p < target && prev >= target) times.add(at);
+      prev = p;
+    }
+  }
+  return {n: times.size, days: Math.max(1, Math.min(14, Math.ceil((Date.now() - first) / 864e5))), known: first < Infinity};
+}
+function bellRange(ws) {
+  const p = ws.flatMap(w => [...fareTrail(w).map(x => x[1]), latest[wKey(w)]?.price, latest[wKey(w)]?.low]).filter(x => x != null);
+  return p.length && Math.max(...p) > Math.min(...p) ? [Math.min(...p), Math.max(...p)] : null;
+}
+function bellWords() {
+  const v = Math.round(+bell.value), ws = bellFlights();
+  if (!(v > 0)) return "Type a price, or drag the slider.";
+  const now = ws.map(w => latest[wKey(w)]?.price).filter(p => p != null), under = now.filter(p => p < v).length, a = wouldAlert(ws, v);
+  const today = ws.length > 1 ? `${under} of ${ws.length} flights ${under === 1 ? "is" : "are"} under $${v} now.${under ? " You'll hear about those the next time they drop under it." : ""}`
+    : !now.length ? "There's no nonstop fare right now."
+    : under ? `It's $${now[0]} now, already under. You'll hear the next time it drops under $${v}.` : `It's $${now[0]} now, $${now[0] - v} ${now[0] === v ? "above: the alert comes once it's lower" : "above this"}.`;
+  return today + (a.known ? ` In the last ${a.days > 1 ? a.days + " days" : "day"} this would have alerted you ${a.n === 0 ? "zero times" : a.n === 1 ? "once" : a.n === 2 ? "twice" : a.n + " times"}.` : "");
+}
+function bellPanel() {
+  const ws = bellFlights(), range = bellRange(ws), w = bell.key && tracked().find(x => wKey(x) === bell.key);
+  const own = bell.trip ? tripById(bell.trip)?.alert?.[bell.way] : w?.alert_below, fromTrip = w && !own && tripTargets(w)[0];
+  const same = w ? sameRoute(w).length : 0, v = Math.round(+bell.value) || 0;
+  return `<div class="bellpanel">
+    <label class="bellprice">Alert me under $ <input type="number" class="bellbox" inputmode="numeric" min="1" step="1" value="${esc(bell.value)}" aria-label="Alert price in dollars per person"></label> <span class="small muted">per person · type it or drag</span>
+    ${range ? `<input type="range" class="bellslide" min="${range[0]}" max="${range[1]}" step="1" value="${Math.min(range[1], Math.max(range[0], v))}" aria-label="Alert price">
+      <div class="pends small muted"><span>Low $${range[0]}</span><span>High $${range[1]}</span></div>` : ""}
+    <p class="small bellwords" aria-live="polite">${esc(bellWords())}</p>
+    ${fromTrip ? `<p class="small muted">This flight now uses the ${esc(fromTrip.trip.name)} trip's alert. A price saved here replaces it for this flight.</p>` : ""}
+    ${bell.trip ? `<p class="small muted">Covers every ${bell.way === "back" ? "returning" : "going"} flight in ${esc(tripById(bell.trip)?.name)}, including ones added later. A flight with its own alert keeps its own.</p>` : ""}
+    ${same > 1 ? `<div class="inline small" role="radiogroup" aria-label="Use it for"><label><input type="radio" name="bellscope" value="one"${bell.scope === "route" ? "" : " checked"}> This flight</label>
+      <label><input type="radio" name="bellscope" value="route"${bell.scope === "route" ? " checked" : ""}> This route, all ${same} dates</label></div>` : ""}
+    ${w ? `<label class="inline small" style="margin-top:6px;flex-wrap:nowrap"><input type="checkbox" class="bellbook"${bell.book ? " checked" : ""}> Also send a phone alert with a Book button (one-click booking)</label>` : ""}
+    <div class="revbtns"><button class="primary" data-bell-save="1">Save</button>${own ? `<button data-bell-remove="1">Remove alert</button>` : ""}<button data-bell-close="1">Cancel</button></div>
+    <span class="msg bad">${esc(bell.msg || "")}</span></div>`;
+}
+const bellOpen = (w, place) => bell?.key === wKey(w) && bell.place === place ? bellPanel() : "";
+function openBell(next) {
+  if (bell && bell.key === next.key && bell.place === next.place && bell.trip === next.trip && bell.way === next.way) { bell = null; render(); return; }
+  bell = {scope: "one", ...next};
+  const ws = bellFlights(), w = next.key && ws[0];
+  const set = next.trip ? tripById(next.trip)?.alert?.[next.way] : targetFor(w);
+  // No alert yet: start at the low end of the usual fare or today's cheapest, whichever is lower.
+  const now = ws.map(x => latest[wKey(x)]?.price).filter(p => p != null);
+  const start = [...now, ...(w ? latest[next.key]?.story?.usual || [] : [])];
+  bell.value = String(set || (start.length ? Math.min(...start) : ""));
+  bell.book = !!w?.book;
+  render();
+}
+function bellRefresh(from) {  // typing and dragging change the panel in place, so focus stays put
+  const p = document.querySelector(".bellpanel");
+  if (!p) return;
+  const box = p.querySelector(".bellbox"), slide = p.querySelector(".bellslide");
+  if (from !== box) box.value = bell.value;
+  if (slide && from !== slide) slide.value = Math.round(+bell.value) || slide.min;
+  p.querySelector(".bellwords").textContent = bellWords();
+  p.querySelector(".msg").textContent = "";
+}
+document.addEventListener("input", e => {
+  if (!bell || !e.target.closest?.(".bellpanel")) return;
+  if (e.target.matches(".bellbox,.bellslide")) { bell.value = e.target.value; bell.msg = ""; bellRefresh(e.target); }
+});
+document.addEventListener("change", e => {
+  if (!bell || !e.target.closest?.(".bellpanel")) return;
+  if (e.target.name === "bellscope") { bell.scope = e.target.value; render(); document.querySelector(`.bellpanel [name=bellscope][value=${bell.scope}]`)?.focus(); }
+  else if (e.target.matches(".bellbook")) bell.book = e.target.checked;
+});
+document.addEventListener("keydown", e => {
+  if (!bell || !e.target.closest?.(".bellpanel")) return;
+  if (e.key === "Enter" && e.target.matches(".bellbox")) { e.preventDefault(); saveBell(false); }
+  if (e.key === "Escape") { bell = null; render(); }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b || b.disabled) return;
+  if (b.dataset.bell) openBell({key: b.dataset.bell, place: b.dataset.place});
+  else if (b.dataset.tripBell) openBell({trip: tripFilter, way: b.dataset.tripBell});
+  else if (b.dataset.bellSave) saveBell(false);
+  else if (b.dataset.bellRemove) saveBell(true);
+  else if (b.dataset.bellClose) { bell = null; render(); }
+});
+function saveBell(remove) {
+  if (!bell) return;
+  const v = Math.round(+bell.value);
+  if (!remove && !(v > 0)) { document.querySelector(".bellpanel .msg").textContent = "Type a price in whole dollars, like 120."; return; }
+  if (!needToken(() => saveBell(remove))) return;
+  const {trip, way, book} = bell, keys = new Set(bellFlights().map(wKey));
+  save(async () => {
+    await updateConfig(c => {
+      if (trip) {
+        const t = (c.trips || []).find(x => x.id === trip);
+        if (!t) return;
+        t.alert = {...(t.alert || {})};
+        if (remove) delete t.alert[way]; else t.alert[way] = v;
+        if (!Object.keys(t.alert).length) delete t.alert;
+      } else for (const w of c.watches) if (keys.has(wKey(w))) {
+        delete w.alert_below; delete w.book;
+        if (!remove) { w.alert_below = v; if (book) w.book = true; }
+      }
+    }, "Set a price alert from web page");
+    bell = null;
+  });
 }
 // ---------- track one flight ----------
 function trackFlight(spec) {
@@ -2199,7 +2370,7 @@ function reviewRow(w, it, at) {
     ${bar}
     <div class="small"><span class="revstat${good ? " good" : ""}">${esc(status)}</span>${story?.text ? " " + esc(story.text) + "." : ""}</div>
     <div class="small muted">Alerted ${esc(when(at, true))} at $${esc(it.price)}${why ? ", " + esc(why) : ""}.</div>
-    <div class="revbtns">${book ? `<a class="btnlink" href="${esc(book)}" target="_blank" rel="noopener noreferrer">Book</a>` : ""}<button data-alert-route="${esc(k)}">See route</button><button data-dismiss="${esc(k)}">Dismiss</button><button data-mute="${esc(k)}">Mute this route</button></div></div>`;
+    <div class="revbtns">${book ? `<a class="btnlink" href="${esc(book)}" target="_blank" rel="noopener noreferrer">Book</a>` : ""}<button data-alert-route="${esc(k)}">See route</button>${bellBtn(w, "review")}<button data-dismiss="${esc(k)}">Dismiss</button><button data-mute="${esc(k)}">Mute this route</button></div>${bellOpen(w, "review")}</div>`;
 }
 // Rows grouped by trip (flights in no trip last), then date; within a date, deals still there first.
 function reviewGroups(rows) {
@@ -2339,14 +2510,14 @@ reload();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 // Connected browsers can refresh freely (5,000 GitHub requests/hour); others get 60/hour.
 setInterval(() => {
-  if (document.hidden || busy) return;
+  if (document.hidden || busy || bell) return;  // a price being picked isn't redrawn
   if (token && Date.now() - lastLoad > (checkAsked ? 60000 : 120000)) reload();
   else if (checkAsked) renderStatus();  // keeps "requested N minutes ago" current
 }, 20000);
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (Date.now() - hiddenAt > 60000) reload();
+  else if (Date.now() - hiddenAt > 60000 && !bell) reload();
 });
 </script>
 </body>

@@ -725,6 +725,16 @@ def options_words(opts):
     return ", ".join(([" and ".join(bags) + " included"] if bags else []) + ([f"{o['adults']} {'people' if o['adults'] > 1 else 'person'}"] if o["adults"] else []) + parts)
 
 
+def target_for(w, trips, going):
+    """The price a flight alerts under: its own, else its trip's for that direction (trip["alert"]:
+    {"going", "back"}; in several trips, the highest). 0 = none. Same rule as the page's targetFor()."""
+    if w.get("alert_below"):
+        return float(w["alert_below"])
+    key = watch_key(w)
+    return max((float((t.get("alert") or {}).get("going" if going[t["id"]].get(key, True) else "back") or 0)
+                for t in trips if t["id"] in (w.get("trips") or [])), default=0.0)
+
+
 def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
     """(items to send now, items for the summary, the summary's {since, repeats}, one-click-booking keys).
     Now (user's choice): a fare under the route's target, a new all-time low, a nonstop where there
@@ -779,7 +789,7 @@ def price_alerts(cfg, latest, state, fares, trails, now, adults, full):
         if not w or w.get("muted"):
             continue
         price, _ = nonstop(key)
-        prev, target = (before or {}).get("price"), float(w.get("alert_below") or 0)
+        prev, target = (before or {}).get("price"), target_for(w, cfg.get("trips", []), going)
         seen = (before or {}).get("last_seen_at")
         quiet = bool(price and prev is None and (before or {}).get("last_price") and seen
                      and now - datetime.fromisoformat(seen) < QUIET_RETURN)
