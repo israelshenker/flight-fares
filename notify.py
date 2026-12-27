@@ -4,10 +4,13 @@ import smtplib
 import time
 import urllib.request
 from email.message import EmailMessage
+from email.utils import make_msgid
 
 
-def send_email(subject, body, to=None, html=None):
-    """html: the designed version; `body` is what plain-text mail readers show."""
+def send_email(subject, body, to=None, html=None, thread=None, first=False):
+    """html: the designed version; `body` is what plain-text mail readers show.
+    thread: emails with the same thread id and subject land in one Gmail conversation.
+    The first email of a thread carries the thread's Message-ID; later ones reply to it."""
     sender = os.environ.get("GMAIL_ADDRESS")
     password = os.environ.get("GMAIL_APP_PASSWORD")
     if not sender or not password:
@@ -17,6 +20,11 @@ def send_email(subject, body, to=None, html=None):
     msg["Subject"] = subject
     msg["From"] = sender
     msg["To"] = to or os.environ.get("ALERT_EMAIL_TO") or sender  # to: a friend on a shared trip (friends.py)
+    if thread and first:
+        msg["Message-ID"] = f"<{thread}@flight-tracker>"
+    elif thread:
+        msg["Message-ID"] = make_msgid(domain="flight-tracker")
+        msg["In-Reply-To"] = msg["References"] = f"<{thread}@flight-tracker>"
     msg.set_content(body)
     if html:
         msg.add_alternative(html, subtype="html")
@@ -53,10 +61,11 @@ EMAIL_AFTER_PUSH_SECONDS = 15
 _last_push = None  # when this run's latest push went out
 
 
-def send(title, body, click=None, html=None, push="same", buttons=None):
+def send(title, body, click=None, html=None, push="same", buttons=None, thread=None):
     """click: page the push notification's "Open alert" button opens (or give its buttons).
     html: the email's designed version. push: (title, text) when the push reads differently;
-    None sends only the email."""
+    None sends only the email. thread: (id, subject, first) puts the email in a shared
+    conversation; the push keeps `title` and the plain-text email starts with it."""
     if push == "same":
         push = (title, body)
     for channel in (send_push, send_email):
@@ -67,6 +76,15 @@ def send(title, body, click=None, html=None, push="same", buttons=None):
                 continue
             if _last_push is not None:
                 time.sleep(max(0, EMAIL_AFTER_PUSH_SECONDS - (time.monotonic() - _last_push)))
-            send_email(title, body, html=html)
+            if thread:
+                send_email(thread[1], f"{title}\n\n{body}", html=html, thread=thread[0], first=thread[2])
+            else:
+                send_email(title, body, html=html)
         except Exception as e:  # one channel failing shouldn't stop the other
             print(f"  {channel.__name__} failed: {e}")
+
+
+if __name__ == "__main__":  # run-check.ps1 -Only test
+    from tracker import PAGE_URL
+    send("Flight tracker test", f"If you can read this, alerts are working.\n\nAll fares: {PAGE_URL}", click=PAGE_URL)
+    print("Test alert sent.")

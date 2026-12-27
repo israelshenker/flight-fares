@@ -318,16 +318,18 @@ def _head(it, names, size, sub):
             f'${it["price"]}{f"""<div style="font-size:12px;line-height:16px;font-weight:400;color:{MUTED}">each</div>""" if it["each"] else ""}</td></tr></table>')
 
 
-def _page(body, foot):
+def _page(body, foot, title=""):
+    """title: the news in one line, first, so it shows in the inbox preview (the subject is only the day)."""
+    top = f'<div style="font-size:16px;line-height:22px;font-weight:600;margin:0 0 12px">{e(title)}</div>' if title else ""
     return (f'<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="margin:0;padding:0"><div style="max-width:560px;margin:0 auto;padding:12px;{FONT};color:{INK}">'
-            f'{body}<div style="font-size:12px;line-height:18px;color:{MUTED};padding:8px 4px">{foot}</div></div></body></html>')
+            f'{top}{body}<div style="font-size:12px;line-height:18px;color:{MUTED};padding:8px 4px">{foot}</div></div></body></html>')
 
 
 def _card(inner):
     return f'<div style="border:1px solid {LINE};border-radius:12px;padding:14px 16px;margin:0 0 12px">{inner}</div>'
 
 
-def html_now(groups, names, now, page, review):
+def html_now(groups, names, now, page, review, title=""):
     cards = []
     for g in groups:
         it = g[0]
@@ -344,10 +346,10 @@ def html_now(groups, names, now, page, review):
             + '<div style="margin-top:12px">' + (_button("Book", it["book"], True) if it["book"] else "")
             + _button("See route", it["link"]) + "</div>"))
     return _page("".join(cards), f'Prices are per person. <a href="{e(review, True)}" style="color:{BLUE}">Review alerts</a> · '
-                                 f'<a href="{e(page, True)}" style="color:{BLUE}">All fares</a>')
+                                 f'<a href="{e(page, True)}" style="color:{BLUE}">All fares</a>', title)
 
 
-def html_summary(drops, ups, trips, names, since, repeats, page, review):
+def html_summary(drops, ups, trips, names, since, repeats, page, review, title=""):
     body = []
     for name, parts in sections(drops, trips):
         rows = [f'<div style="font-size:17px;font-weight:600;margin:0 0 4px">{e(name or ("Not in a trip" if trips else "Price drops"))}</div>']
@@ -374,7 +376,7 @@ def html_summary(drops, ups, trips, names, since, repeats, page, review):
         body.append(_card(f'<div style="font-size:15px;font-weight:600">Prices that went up</div>{rows}'))
     foot = (e(repeat_note(repeats)) + "<br>" if repeats else "") + \
         f'Prices are per person. <a href="{e(review, True)}" style="color:{BLUE}">Review alerts</a> · <a href="{e(page, True)}" style="color:{BLUE}">All fares</a>'
-    return _page("".join(body), foot)
+    return _page("".join(body), foot, title)
 
 
 def summary_subject(drops, ups, names):

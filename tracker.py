@@ -313,6 +313,10 @@ def nice_date(iso):
     return f"{d:%a %b} {d.day}"
 
 
+class EmptyResults(Exception):
+    """Google returned no flights where there clearly should be some."""
+
+
 def per_person(itineraries, n):
     """Google prices a search for n passengers as the total; the tracker keeps fares per person."""
     return itineraries if n <= 1 else [{**it, "price": round(it["price"] / n)} for it in itineraries]
@@ -1115,6 +1119,16 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         except Exception as e:
             print(f"  buy push failed: {e}")
 
+    # Price emails for one day (Eastern) share a Gmail conversation (user's request): same subject,
+    # each one after the first a reply. The news itself is the first line of the email.
+    day, price_email_day = local_today().isoformat(), None
+
+    def day_thread():
+        nonlocal price_email_day
+        first = day not in (state.get("price_email_day"), price_email_day)
+        price_email_day = day
+        return (f"prices-{day}", f"Flight prices {nice_date(day)}", first)
+
     if now_items:
         groups = alerts.instant_order(alerts.cluster(now_items))
         title = alerts.subject(groups, names)
@@ -1125,7 +1139,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         top = rest[0][0] if rest else None
         buttons = ([("Book", top["book"])] if top and top["book"] and len(rest) == 1 else []) + [("See alert", alert_link(alert))]
         notify.send(title, alerts.lines_now(groups, names, now) + f"\n\nAll fares: {page}",
-                    html=alerts.html_now(groups, names, now, page, f"{page}#a=list"), buttons=buttons,
+                    html=alerts.html_now(groups, names, now, page, f"{page}#a=list", title), buttons=buttons, thread=day_thread(),
                     push=(alerts.subject(rest, names), alerts.lines_now(rest, names, now, links=False)) if rest else None)
     if summary_items:
         drops, ups = [x for x in summary_items if x["reason"] != "up"], [x for x in summary_items if x["reason"] == "up"]
@@ -1134,8 +1148,8 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         alert = new_alert("summary", title, items=[saved_item(x) for x in summary_items])
         alerts_out.append(alert)
         text = alerts.lines_summary(drops, ups, trips, names, summary["since"], summary["repeats"])
-        notify.send(title, f"{text}\n\nAll fares: {page}", buttons=[("See summary", alert_link(alert))],
-                    html=alerts.html_summary(drops, ups, trips, names, summary["since"], summary["repeats"], page, f"{page}#a=list"),
+        notify.send(title, f"{text}\n\nAll fares: {page}", buttons=[("See summary", alert_link(alert))], thread=day_thread(),
+                    html=alerts.html_summary(drops, ups, trips, names, summary["since"], summary["repeats"], page, f"{page}#a=list", title),
                     push=(title, f"{len(drops)} fare{'s' if len(drops) != 1 else ''} went down and {len(ups)} went up since {summary['since']}."))
 
     # If most searches failed, Google is probably blocking us. Say so, but not every hour.
@@ -1179,7 +1193,7 @@ def search(only_new=False, travel_day=False, backup=False, everything=False, pic
         health_alert = True
 
     RESULTS.write_text(json.dumps({
-        "stamp": stamp, "fares": fares, "summary": summary and {"at": summary["at"], "prices": summary["prices"]}, "unpriced_bag_airlines": sorted(unpriced), "failure_alert": failure_alert, "health_alert": health_alert,
+        "stamp": stamp, "fares": fares, "price_email_day": price_email_day, "summary": summary and {"at": summary["at"], "prices": summary["prices"]}, "unpriced_bag_airlines": sorted(unpriced), "failure_alert": failure_alert, "health_alert": health_alert,
         "empty_streaks": empty_streaks,
         "alerts": alerts_out,
         "last_run": {"at": stamp, "searched": len(fares), "total": len(routes), "searches": attempted,
@@ -1606,7 +1620,8 @@ def merge():
         state["unpriced_bag_airlines"] = res["unpriced_bag_airlines"]
     if res.get("summary"):
         state["summary"] = res["summary"]  # what the next summary compares with
-    state.pop("price_email_day", None)
+    if res.get("price_email_day"):
+        state["price_email_day"] = res["price_email_day"]  # later price emails that day join its thread
     if res["failure_alert"]:
         state["last_failure_alert"] = stamp
     if res.get("health_alert"):
