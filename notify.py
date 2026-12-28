@@ -61,10 +61,10 @@ EMAIL_AFTER_PUSH_SECONDS = 15
 _last_push = None  # when this run's latest push went out
 
 
-def send(title, body, click=None, html=None, push="same", buttons=None, thread=None):
+def send(title, body, click=None, html=None, push="same", buttons=None, thread=None, email=True):
     """click: page the push notification's "Open alert" button opens (or give its buttons).
     html: the email's designed version. push: (title, text) when the push reads differently;
-    None sends only the email. thread: (id, subject, first) puts the email in a shared
+    None sends only the email; email=False only the push. thread: (id, subject, first) puts the email in a shared
     conversation; the push keeps `title` and the plain-text email starts with it."""
     if push == "same":
         push = (title, body)
@@ -73,6 +73,8 @@ def send(title, body, click=None, html=None, push="same", buttons=None, thread=N
             if channel is send_push:
                 if push:
                     send_push(*push, click, buttons)
+                continue
+            if not email:
                 continue
             if _last_push is not None:
                 time.sleep(max(0, EMAIL_AFTER_PUSH_SECONDS - (time.monotonic() - _last_push)))
